@@ -135,6 +135,24 @@ final class AnalyticsService {
 	}
 
 	/**
+	 * Whether any search has been recorded, in any period.
+	 *
+	 * @return bool
+	 */
+	public function has_any_searches(): bool {
+		return $this->repository->has_any_searches();
+	}
+
+	/**
+	 * Distinct "searched from" page types that were recorded.
+	 *
+	 * @return array<int, string>
+	 */
+	public function get_page_types(): array {
+		return $this->repository->get_page_types();
+	}
+
+	/**
 	 * Delete all logged search records.
 	 *
 	 * @return bool

@@ -9,6 +9,7 @@ namespace VPLens\Admin;
 
 use VPLens\Analytics\Service\AnalyticsService;
 use VPLens\Core\Constants;
+
 defined( 'ABSPATH' ) || exit;
 
 /**
@@ -41,31 +42,87 @@ final class Dashboard {
 	 * @return void
 	 */
 	public function render_dashboard_page(): void {
-		$filters         = array();
-		$summary         = $this->analytics_service->get_dashboard_summary( $filters );
-		$top_terms       = $this->analytics_service->get_top_search_terms( $filters, 5 );
-		$recent_activity = $this->analytics_service->get_recent_search_activity( $filters, 5 );
+		$range      = DateRange::from_request();
+		$filters    = array(
+			'date_from' => $range->date_from(),
+			'date_to'   => $range->date_to(),
+		);
+		$summary    = $this->analytics_service->get_dashboard_summary( $filters );
+		$top_terms  = $this->analytics_service->get_top_search_terms( $filters, 8 );
+		$no_results = $this->analytics_service->get_top_search_terms( array_merge( $filters, array( 'no_results' => 1 ) ), 8 );
+		$recent     = $this->analytics_service->get_recent_search_activity( $filters, 5 );
+		$chart_data = SearchChart::build_buckets( $this->analytics_service->get_searches_per_day( $filters ), $range );
+		$has_any    = $summary['total_searches'] > 0 || $this->analytics_service->has_any_searches();
 
 		$this->render_tabbed_page(
 			'dashboard',
-			function () use ( $summary, $top_terms, $recent_activity ) {
+			function () use ( $range, $summary, $top_terms, $no_results, $recent, $chart_data, $has_any ) {
+				$analytics_url = admin_url( 'admin.php?page=vplens-analytics' );
+				$this->render_range_bar( 'vplens', $range );
+
+				if ( ! $has_any ) {
+					$this->render_getting_started();
+				}
 				?>
+			<div class="vplens-summary vplens-kpis">
+				<?php $this->render_kpis( $summary ); ?>
+			</div>
+
+			<div class="vplens-panel vplens-chart-panel">
+				<?php SearchChart::render( $chart_data, 'vplens-dashboard-chart' ); ?>
+			</div>
+
 			<div class="vplens-dashboard-grid">
-				<div class="vplens-card-column">
 				<div class="vplens-panel">
-					<h3><?php esc_html_e( 'Overview Summary', 'search-analytics-insights' ); ?></h3>
-					<div class="vplens-summary">
-						<?php $this->render_summary_card( __( 'Total Searches', 'search-analytics-insights' ), (int) $summary['total_searches'] ); ?>
-						<?php $this->render_summary_card( __( 'Unique Searches', 'search-analytics-insights' ), (int) $summary['unique_searches'] ); ?>
-						<?php $this->render_summary_card( __( 'No Results', 'search-analytics-insights' ), (int) $summary['no_result_searches'] ); ?>
-						<?php $this->render_summary_card( __( 'Search CTR', 'search-analytics-insights' ), number_format( $summary['ctr'] ?? 0, 1 ) . '%' ); ?>
-					</div>
+					<h3><?php esc_html_e( 'Top searches', 'search-analytics-insights' ); ?></h3>
+					<?php $this->render_term_table( $top_terms, __( 'No searches were recorded in this period.', 'search-analytics-insights' ) ); ?>
+					<p class="vplens-panel-footer"><a href="<?php echo esc_url( add_query_arg( $range->query_args(), $analytics_url ) ); ?>"><?php esc_html_e( 'View all search terms', 'search-analytics-insights' ); ?></a></p>
 				</div>
-				
+
 				<div class="vplens-panel">
-					<h3><?php esc_html_e( 'Quick Actions', 'search-analytics-insights' ); ?></h3>
+					<h3><?php esc_html_e( 'Searches with no results', 'search-analytics-insights' ); ?></h3>
+					<p class="vplens-panel-intro"><?php esc_html_e( 'Visitors looked for these and found nothing. Add content, or use these words in existing titles and descriptions.', 'search-analytics-insights' ); ?></p>
+					<?php $this->render_term_table( $no_results, __( 'Every search in this period found at least one result.', 'search-analytics-insights' ) ); ?>
+					<p class="vplens-panel-footer"><a href="<?php echo esc_url( add_query_arg( array_merge( $range->query_args(), array( 'no_results' => 1 ) ), $analytics_url ) ); ?>"><?php esc_html_e( 'View all searches with no results', 'search-analytics-insights' ); ?></a></p>
+				</div>
+			</div>
+
+			<div class="vplens-dashboard-grid">
+				<div class="vplens-panel">
+					<h3><?php esc_html_e( 'Recent searches', 'search-analytics-insights' ); ?></h3>
+					<table class="widefat striped">
+						<thead>
+							<tr>
+								<th scope="col"><?php esc_html_e( 'Term', 'search-analytics-insights' ); ?></th>
+								<th scope="col"><?php esc_html_e( 'Date', 'search-analytics-insights' ); ?></th>
+								<th scope="col" class="num"><?php esc_html_e( 'Results', 'search-analytics-insights' ); ?></th>
+								<th scope="col"><?php esc_html_e( 'Searched from', 'search-analytics-insights' ); ?></th>
+								<th scope="col"><span class="screen-reader-text"><?php esc_html_e( 'Actions', 'search-analytics-insights' ); ?></span></th>
+							</tr>
+						</thead>
+						<tbody>
+							<?php if ( empty( $recent ) ) : ?>
+								<tr><td colspan="5"><?php esc_html_e( 'No searches were recorded in this period.', 'search-analytics-insights' ); ?></td></tr>
+							<?php else : ?>
+								<?php foreach ( $recent as $record ) : ?>
+									<tr>
+										<td><?php echo esc_html( (string) $record['search_term'] ); ?></td>
+										<td><span class="description"><?php echo esc_html( DateRange::format_utc( (string) $record['searched_at'] ) ); ?></span></td>
+										<td class="num"><span class="badge <?php echo (int) $record['result_count'] > 0 ? 'badge-success' : 'badge-danger'; ?>"><?php echo esc_html( number_format_i18n( (int) $record['result_count'] ) ); ?></span></td>
+										<td><?php $this->render_page_column( $record ); ?></td>
+										<td><?php $this->render_details_button( $record ); ?></td>
+									</tr>
+									<?php $this->render_details_row( $record, 5 ); ?>
+								<?php endforeach; ?>
+							<?php endif; ?>
+						</tbody>
+					</table>
+				</div>
+
+				<div class="vplens-panel">
+					<h3><?php esc_html_e( 'Quick actions', 'search-analytics-insights' ); ?></h3>
 					<div class="vplens-quick-actions">
-						<a href="<?php echo esc_url( admin_url( 'admin.php?page=vplens-analytics' ) ); ?>" class="button button-primary"><?php esc_html_e( 'View Analytics', 'search-analytics-insights' ); ?></a>
+						<a href="<?php echo esc_url( add_query_arg( $range->query_args(), $analytics_url ) ); ?>" class="button button-primary"><?php esc_html_e( 'View Analytics', 'search-analytics-insights' ); ?></a>
 						<a href="<?php echo esc_url( admin_url( 'admin.php?page=vplens-settings' ) ); ?>" class="button button-secondary"><?php esc_html_e( 'Manage Settings', 'search-analytics-insights' ); ?></a>
 						<a href="<?php echo esc_url( admin_url( 'admin.php?page=vplens-help' ) ); ?>" class="button button-secondary"><?php esc_html_e( 'Read Help Docs', 'search-analytics-insights' ); ?></a>
 						<form method="post" action="<?php echo esc_url( admin_url( 'admin.php?page=vplens-tools' ) ); ?>">
@@ -76,74 +133,191 @@ final class Dashboard {
 					</div>
 				</div>
 			</div>
-
-				<div class="vplens-card-column">
-					<div class="vplens-panel">
-						<h3><?php esc_html_e( 'Top Searches (Overall)', 'search-analytics-insights' ); ?></h3>
-						<table class="widefat striped">
-							<thead>
-								<tr>
-									<th><?php esc_html_e( 'Term', 'search-analytics-insights' ); ?></th>
-									<th><?php esc_html_e( 'Searches', 'search-analytics-insights' ); ?></th>
-								</tr>
-							</thead>
-							<tbody>
-								<?php if ( empty( $top_terms ) ) : ?>
-									<tr><td colspan="2"><?php esc_html_e( 'No search terms recorded yet.', 'search-analytics-insights' ); ?></td></tr>
-								<?php else : ?>
-									<?php foreach ( $top_terms as $row ) : ?>
-										<tr>
-											<td><strong><?php echo esc_html( (string) $row['search_term'] ); ?></strong></td>
-											<td><?php echo esc_html( (string) $row['search_count'] ); ?></td>
-										</tr>
-									<?php endforeach; ?>
-								<?php endif; ?>
-							</tbody>
-						</table>
-					</div>
-
-					<div class="vplens-panel">
-						<h3><?php esc_html_e( 'Recent Search Activity', 'search-analytics-insights' ); ?></h3>
-						<table class="widefat striped">
-							<thead>
-								<tr>
-									<th><?php esc_html_e( 'Term', 'search-analytics-insights' ); ?></th>
-									<th><?php esc_html_e( 'Date', 'search-analytics-insights' ); ?></th>
-									<th><?php esc_html_e( 'Results', 'search-analytics-insights' ); ?></th>
-									<th><?php esc_html_e( 'From', 'search-analytics-insights' ); ?></th>
-									<th><?php esc_html_e( 'Actions', 'search-analytics-insights' ); ?></th>
-								</tr>
-							</thead>
-							<tbody>
-								<?php if ( empty( $recent_activity ) ) : ?>
-									<tr><td colspan="5"><?php esc_html_e( 'No search activity found.', 'search-analytics-insights' ); ?></td></tr>
-								<?php else : ?>
-									<?php foreach ( $recent_activity as $record ) : ?>
-										<tr>
-											<td><?php echo esc_html( (string) $record['search_term'] ); ?></td>
-											<td><span class="description"><?php echo esc_html( (string) $record['searched_at'] ); ?></span></td>
-											<td><span class="badge <?php echo $record['result_count'] > 0 ? 'badge-success' : 'badge-danger'; ?>"><?php echo esc_html( (string) $record['result_count'] ); ?></span></td>
-											<td><?php $this->render_page_column( $record ); ?></td>
-											<td>
-												<?php
-												$record_id = ! empty( $record['id'] ) ? (string) $record['id'] : md5( (string) $record['search_term'] . '-' . (string) $record['searched_at'] );
-												?>
-												<button type="button" class="button button-small vplens-toggle-details" data-target="vplens-details-<?php echo esc_attr( $record_id ); ?>" data-show-label="<?php echo esc_attr__( 'Details', 'search-analytics-insights' ); ?>" data-hide-label="<?php echo esc_attr__( 'Hide', 'search-analytics-insights' ); ?>">
-													<?php esc_html_e( 'Details', 'search-analytics-insights' ); ?>
-												</button>
-											</td>
-										</tr>
-										<?php $this->render_details_row( $record, 5 ); ?>
-									<?php endforeach; ?>
-								<?php endif; ?>
-							</tbody>
-						</table>
-					</div>
-				</div>
-			</div>
 				<?php
 			}
 		);
+	}
+
+	/**
+	 * Render the date range bar that scopes the page below it.
+	 *
+	 * @param string    $page  Admin page slug.
+	 * @param DateRange $range Current range.
+	 * @param array     $keep  Other query arguments to keep in the links.
+	 *
+	 * @return void
+	 */
+	private function render_range_bar( string $page, DateRange $range, array $keep = array() ): void {
+		$base = add_query_arg( array_merge( array( 'page' => $page ), $keep ), admin_url( 'admin.php' ) );
+		?>
+		<div class="vplens-range-bar">
+			<nav class="vplens-range-links" aria-label="<?php esc_attr_e( 'Date range', 'search-analytics-insights' ); ?>">
+				<?php foreach ( DateRange::choices() as $key => $label ) : ?>
+					<?php
+					if ( DateRange::CUSTOM === $key ) {
+						$target = 'vplens-analytics' === $page ? $base : add_query_arg( 'page', 'vplens-analytics', $base );
+						$url    = add_query_arg(
+							array(
+								'range'     => DateRange::CUSTOM,
+								'date_from' => '' !== $range->date_from() ? $range->date_from() : false,
+								'date_to'   => '' !== $range->date_to() ? $range->date_to() : false,
+							),
+							$target
+						) . '#vplens-date-from';
+					} else {
+						$url = add_query_arg( 'range', $key, $base );
+					}
+					$is_current = $key === $range->key();
+					?>
+					<a href="<?php echo esc_url( $url ); ?>" class="vplens-range-link<?php echo $is_current ? ' is-current' : ''; ?>"<?php echo $is_current ? ' aria-current="page"' : ''; ?>><?php echo esc_html( $label ); ?></a>
+				<?php endforeach; ?>
+			</nav>
+			<p class="vplens-range-summary">
+				<?php
+				printf(
+					/* translators: %s: date range, such as "Last 30 days" or "Nov 1, 2026 – Nov 30, 2026". */
+					esc_html__( 'Showing: %s', 'search-analytics-insights' ),
+					'<strong>' . esc_html( $this->describe_range_dates( $range ) ) . '</strong>'
+				);
+				?>
+			</p>
+		</div>
+		<?php
+	}
+
+	/**
+	 * Describe the range with its dates.
+	 *
+	 * @param DateRange $range Range.
+	 *
+	 * @return string
+	 */
+	private function describe_range_dates( DateRange $range ): string {
+		if ( DateRange::is_preset( $range->key() ) ) {
+			$format = (string) get_option( 'date_format', 'F j, Y' );
+
+			/* translators: 1: range name, such as "Last 30 days", 2: start date, 3: end date. */
+			return sprintf( __( '%1$s (%2$s – %3$s)', 'search-analytics-insights' ), $range->describe(), DateRange::format_local_date( $range->date_from(), $format ), DateRange::format_local_date( $range->date_to(), $format ) );
+		}
+
+		return $range->describe();
+	}
+
+	/**
+	 * Render the four headline numbers.
+	 *
+	 * @param array<string, mixed> $summary Summary from the repository.
+	 *
+	 * @return void
+	 */
+	private function render_kpis( array $summary ): void {
+		$total    = (int) $summary['total_searches'];
+		$zero     = (int) $summary['no_result_searches'];
+		$eligible = (int) ( $summary['total_eligible'] ?? 0 );
+
+		$this->render_summary_card( __( 'Searches', 'search-analytics-insights' ), number_format_i18n( $total ) );
+		$this->render_summary_card(
+			__( 'Unique terms', 'search-analytics-insights' ),
+			number_format_i18n( (int) $summary['unique_searches'] )
+		);
+		$this->render_summary_card(
+			__( 'No results', 'search-analytics-insights' ),
+			$total > 0 ? number_format_i18n( $zero / $total * 100, 1 ) . '%' : '–',
+			/* translators: 1: searches with no results, 2: all searches. */
+			sprintf( _n( '%1$s of %2$s search', '%1$s of %2$s searches', $total, 'search-analytics-insights' ), number_format_i18n( $zero ), number_format_i18n( $total ) )
+		);
+		$this->render_summary_card(
+			__( 'Live search CTR', 'search-analytics-insights' ),
+			$eligible > 0 ? number_format_i18n( (float) $summary['ctr'], 1 ) . '%' : '–',
+			/* translators: 1: live searches with a click, 2: all live searches. */
+			sprintf( _n( '%1$s of %2$s live search led to a click', '%1$s of %2$s live searches led to a click', $eligible, 'search-analytics-insights' ), number_format_i18n( (int) $summary['clicked_searches'] ), number_format_i18n( $eligible ) )
+		);
+	}
+
+	/**
+	 * Render a compact term and count table.
+	 *
+	 * @param array<int, array<string, mixed>> $rows  Rows with search_term and search_count.
+	 * @param string                           $empty_message Message when there are no rows.
+	 *
+	 * @return void
+	 */
+	private function render_term_table( array $rows, string $empty_message ): void {
+		?>
+		<table class="widefat striped vplens-term-table">
+			<thead>
+				<tr>
+					<th scope="col"><?php esc_html_e( 'Term', 'search-analytics-insights' ); ?></th>
+					<th scope="col" class="num"><?php esc_html_e( 'Searches', 'search-analytics-insights' ); ?></th>
+				</tr>
+			</thead>
+			<tbody>
+				<?php if ( empty( $rows ) ) : ?>
+					<tr><td colspan="2"><?php echo esc_html( $empty_message ); ?></td></tr>
+				<?php else : ?>
+					<?php foreach ( $rows as $row ) : ?>
+						<tr>
+							<td><strong><?php echo esc_html( (string) $row['search_term'] ); ?></strong></td>
+							<td class="num"><?php echo esc_html( number_format_i18n( (int) $row['search_count'] ) ); ?></td>
+						</tr>
+					<?php endforeach; ?>
+				<?php endif; ?>
+			</tbody>
+		</table>
+		<?php
+	}
+
+	/**
+	 * Render the checklist shown before any search has been recorded.
+	 *
+	 * @return void
+	 */
+	private function render_getting_started(): void {
+		$settings  = new Settings();
+		$analytics = $settings->get_analytics_settings();
+		$mode      = $settings->get_tracking_mode();
+		?>
+		<div class="vplens-panel vplens-getting-started">
+			<h3><?php esc_html_e( 'No searches recorded yet', 'search-analytics-insights' ); ?></h3>
+			<ol class="vplens-checklist">
+				<li>
+					<?php esc_html_e( 'Add a search form to your site: the "SearchLens Search" block, the SearchLens widget, or the [searchlens_form] shortcode. Your theme\'s own search form is tracked too.', 'search-analytics-insights' ); ?>
+				</li>
+				<li>
+					<?php if ( Constants::TRACKING_MODE_OFF === $mode ) : ?>
+						<strong><?php esc_html_e( 'Tracking is off.', 'search-analytics-insights' ); ?></strong>
+					<?php endif; ?>
+					<?php
+					printf(
+						/* translators: %s: link to the analytics settings. */
+						esc_html__( 'Check the tracking mode in %s.', 'search-analytics-insights' ),
+						'<a href="' . esc_url( admin_url( 'admin.php?page=vplens-settings#vplens-section-vplens_analytics' ) ) . '">' . esc_html__( 'Search Settings', 'search-analytics-insights' ) . '</a>'
+					);
+					?>
+				</li>
+				<?php if ( empty( $analytics['track_logged_in_users'] ) ) : ?>
+					<li><?php esc_html_e( 'Searches by logged-in users are not recorded unless "Track logged-in users" is on. To test, search your site in a private window.', 'search-analytics-insights' ); ?></li>
+				<?php endif; ?>
+			</ol>
+		</div>
+		<?php
+	}
+
+	/**
+	 * Render the button that shows a record's details row.
+	 *
+	 * @param array<string, mixed> $record  Search record.
+	 * @param string               $context Table the row belongs to.
+	 *
+	 * @return void
+	 */
+	private function render_details_button( array $record, string $context = 'recent' ): void {
+		$target = 'vplens-details-' . $this->get_record_key( $record, $context );
+		?>
+		<button type="button" class="button button-small vplens-toggle-details" data-target="<?php echo esc_attr( $target ); ?>" aria-controls="<?php echo esc_attr( $target ); ?>" aria-expanded="false" data-show-label="<?php echo esc_attr__( 'Details', 'search-analytics-insights' ); ?>" data-hide-label="<?php echo esc_attr__( 'Hide', 'search-analytics-insights' ); ?>">
+			<?php esc_html_e( 'Details', 'search-analytics-insights' ); ?>
+		</button>
+		<?php
 	}
 
 	/**
@@ -152,7 +326,8 @@ final class Dashboard {
 	 * @return void
 	 */
 	public function render_analytics_page(): void {
-		$filters                         = $this->get_filters();
+		$range                           = DateRange::from_request();
+		$filters                         = $this->get_filters( $range );
 		$summary                         = $this->analytics_service->get_dashboard_summary( $filters );
 		$aggregated_activity             = $this->analytics_service->get_aggregated_search_activity(
 			$filters,
@@ -164,7 +339,8 @@ final class Dashboard {
 		$no_result_filters               = $filters;
 		$no_result_filters['no_results'] = 1;
 		$no_result_terms                 = $this->analytics_service->get_top_search_terms( $no_result_filters, $filters['per_page'] );
-		$daily_counts                    = $this->analytics_service->get_searches_per_day( $filters );
+		$chart_data                      = SearchChart::build_buckets( $this->analytics_service->get_searches_per_day( $filters ), $range );
+		$page_types                      = $this->analytics_service->get_page_types();
 		$top_pages_by_title              = $this->analytics_service->get_top_pages_by_title( $filters, 10 );
 		$top_pages_by_url                = $this->analytics_service->get_top_pages_by_url( $filters, 10 );
 		$searches_by_page_type           = $this->analytics_service->get_searches_by_page_type( $filters, 10 );
@@ -176,9 +352,10 @@ final class Dashboard {
 
 		$this->render_tabbed_page(
 			'analytics',
-			function () use ( $filters, $summary, $aggregated_activity, $recent_activity, $top_terms, $no_result_terms, $daily_counts, $total_pages, $page, $top_pages_by_title, $top_pages_by_url, $searches_by_page_type, $most_clicked_products, $search_perf ) {
+			function () use ( $range, $filters, $summary, $aggregated_activity, $recent_activity, $top_terms, $no_result_terms, $chart_data, $page_types, $total_pages, $page, $top_pages_by_title, $top_pages_by_url, $searches_by_page_type, $most_clicked_products, $search_perf ) {
+				$this->render_range_bar( 'vplens-analytics', $range, $this->get_filter_query_args( $filters ) );
 				?>
-			<div class="vplens-filters-card" aria-labelledby="vplens-filters-card-title">
+			<div class="vplens-filters-card" id="vplens-filters-card" aria-labelledby="vplens-filters-card-title">
 				<div class="vplens-filters-header">
 					<div class="vplens-filters-header-title">
 						<span class="dashicons dashicons-filter vplens-filter-icon" aria-hidden="true"></span>
@@ -195,6 +372,7 @@ final class Dashboard {
 
 				<form id="vplens-filters-form" method="get" class="vplens-filters-form">
 					<input type="hidden" name="page" value="vplens-analytics" />
+					<input type="hidden" name="range" value="<?php echo esc_attr( $range->key() ); ?>" />
 					<div class="vplens-filters-form-inner">
 						<div class="vplens-filters-grid">
 							<!-- From Date -->
@@ -224,33 +402,18 @@ final class Dashboard {
 								</div>
 							</div>
 
-							<!-- Post Type -->
+							<!-- Searched From -->
 							<div class="vplens-filter-field">
-								<label for="vplens-page-type"><?php esc_html_e( 'Post Type', 'search-analytics-insights' ); ?></label>
+								<label for="vplens-page-type"><?php esc_html_e( 'Searched from', 'search-analytics-insights' ); ?></label>
 								<select id="vplens-page-type" name="page_type">
-									<option value=""><?php esc_html_e( 'All Post Types', 'search-analytics-insights' ); ?></option>
+									<option value=""><?php esc_html_e( 'All pages', 'search-analytics-insights' ); ?></option>
 									<?php
-									$post_types = get_post_types( array( 'public' => true ), 'objects' );
-									$exclude    = array(
-										'attachment',
-										'revision',
-										'nav_menu_item',
-										'wp_navigation',
-										'wp_template',
-										'wp_template_part',
-										'customize_changeset',
-										'oembed_cache',
-										'user_request',
-										'wp_font_family',
-										'wp_font_face',
-									);
-									foreach ( $post_types as $post_type ) :
-										if ( in_array( $post_type->name, $exclude, true ) ) {
-											continue;
-										}
-										$label = ! empty( $post_type->labels->singular_name ) ? $post_type->labels->singular_name : $post_type->name;
+									if ( '' !== $filters['page_type'] && ! in_array( $filters['page_type'], $page_types, true ) ) {
+										$page_types[] = $filters['page_type'];
+									}
+									foreach ( $page_types as $page_type ) :
 										?>
-										<option value="<?php echo esc_attr( $post_type->name ); ?>" <?php selected( $filters['page_type'], $post_type->name ); ?>><?php echo esc_html( $label ); ?></option>
+										<option value="<?php echo esc_attr( $page_type ); ?>" <?php selected( $filters['page_type'], $page_type ); ?>><?php echo esc_html( $this->get_page_type_label( $page_type ) ); ?></option>
 									<?php endforeach; ?>
 								</select>
 							</div>
@@ -332,22 +495,14 @@ final class Dashboard {
 						<strong><?php esc_html_e( 'Active Filters:', 'search-analytics-insights' ); ?></strong>
 						<span class="vplens-active-filters-list">
 							<?php
-							$active_filters_output = array();
-							if ( ! empty( $filters['date_from'] ) ) {
-								/* translators: %s: From date */
-								$active_filters_output[] = sprintf( __( 'From: %s', 'search-analytics-insights' ), $filters['date_from'] );
-							}
-							if ( ! empty( $filters['date_to'] ) ) {
-								/* translators: %s: To date */
-								$active_filters_output[] = sprintf( __( 'To: %s', 'search-analytics-insights' ), $filters['date_to'] );
-							}
+							$active_filters_output = array( $range->describe() );
 							if ( ! empty( $filters['search_term'] ) ) {
 								/* translators: %s: Search term */
 								$active_filters_output[] = sprintf( __( 'Term: "%s"', 'search-analytics-insights' ), $filters['search_term'] );
 							}
 							if ( ! empty( $filters['page_type'] ) ) {
 								/* translators: %s: Page type */
-								$active_filters_output[] = sprintf( __( 'Type: %s', 'search-analytics-insights' ), $filters['page_type'] );
+								$active_filters_output[] = sprintf( __( 'Searched from: %s', 'search-analytics-insights' ), $this->get_page_type_label( $filters['page_type'] ) );
 							}
 							if ( ! empty( $filters['page_title'] ) ) {
 								/* translators: %s: Page title */
@@ -365,53 +520,26 @@ final class Dashboard {
 								$active_filters_output[] = __( 'No Results Only', 'search-analytics-insights' );
 							}
 
-							if ( empty( $active_filters_output ) ) {
-								esc_html_e( 'Showing all searches', 'search-analytics-insights' );
-							} else {
-								echo esc_html( implode( ' | ', $active_filters_output ) );
-							}
+							echo esc_html( implode( ' | ', $active_filters_output ) );
 							?>
 						</span>
 					</div>
 					<div class="vplens-filters-summary-right">
-						<span class="vplens-summary-total-label"><?php esc_html_e( 'Total Searches:', 'search-analytics-insights' ); ?></span>
-						<strong class="vplens-summary-total-value"><?php echo esc_html( number_format_i18n( (int) $aggregated_activity['total'] ) ); ?></strong>
+						<span class="vplens-summary-total-label"><?php esc_html_e( 'Matching searches:', 'search-analytics-insights' ); ?></span>
+						<strong class="vplens-summary-total-value"><?php echo esc_html( number_format_i18n( (int) $summary['total_searches'] ) ); ?></strong>
 					</div>
 				</div>
 			</div>
 
-			<div class="vplens-summary">
-				<?php $this->render_summary_card( __( 'Total Searches', 'search-analytics-insights' ), (int) $summary['total_searches'] ); ?>
-				<?php $this->render_summary_card( __( 'Unique Searches', 'search-analytics-insights' ), (int) $summary['unique_searches'] ); ?>
-				<?php $this->render_summary_card( __( 'No Result Searches', 'search-analytics-insights' ), (int) $summary['no_result_searches'] ); ?>
-				<?php $this->render_summary_card( __( 'Search CTR', 'search-analytics-insights' ), number_format( $summary['ctr'] ?? 0, 1 ) . '%' ); ?>
+			<div class="vplens-summary vplens-kpis">
+				<?php $this->render_kpis( $summary ); ?>
 			</div>
 
-			<div class="vplens-summary">
-				<div class="vplens-panel">
-					<h2><?php esc_html_e( 'Searches per day', 'search-analytics-insights' ); ?></h2>
-					<table class="widefat striped">
-						<thead>
-							<tr>
-								<th><?php esc_html_e( 'Date', 'search-analytics-insights' ); ?></th>
-								<th><?php esc_html_e( 'Searches', 'search-analytics-insights' ); ?></th>
-							</tr>
-						</thead>
-						<tbody>
-							<?php if ( empty( $daily_counts ) ) : ?>
-								<tr><td colspan="2"><?php esc_html_e( 'No searches found for this range.', 'search-analytics-insights' ); ?></td></tr>
-							<?php else : ?>
-								<?php foreach ( $daily_counts as $row ) : ?>
-									<tr>
-										<td><?php echo esc_html( (string) $row['search_date'] ); ?></td>
-										<td><?php echo esc_html( (string) $row['search_count'] ); ?></td>
-									</tr>
-								<?php endforeach; ?>
-							<?php endif; ?>
-						</tbody>
-					</table>
-				</div>
+			<div class="vplens-panel vplens-chart-panel">
+				<?php SearchChart::render( $chart_data, 'vplens-analytics-chart' ); ?>
+			</div>
 
+			<div class="vplens-summary vplens-two-col">
 				<div class="vplens-panel">
 					<h2><?php esc_html_e( 'Search Performance (CTR)', 'search-analytics-insights' ); ?></h2>
 					<table class="widefat striped">
@@ -465,38 +593,36 @@ final class Dashboard {
 				</div>
 			</div>
 
-			<div class="vplens-summary" style="margin-top: 20px;">
-				<div class="vplens-panel" style="grid-column: span 3; width: 100%;">
-					<h2><?php esc_html_e( 'Most Clicked Products from Search', 'search-analytics-insights' ); ?></h2>
-					<table class="widefat striped">
-						<thead>
-							<tr>
-								<th><?php esc_html_e( 'Product Name', 'search-analytics-insights' ); ?></th>
-								<th><?php esc_html_e( 'Total Clicks', 'search-analytics-insights' ); ?></th>
-								<th><?php esc_html_e( 'Unique Searches With Clicks', 'search-analytics-insights' ); ?></th>
-							</tr>
-						</thead>
-						<tbody>
-							<?php if ( empty( $most_clicked_products ) ) : ?>
-								<tr><td colspan="3"><?php esc_html_e( 'No product clicks recorded yet.', 'search-analytics-insights' ); ?></td></tr>
-							<?php else : ?>
-								<?php foreach ( $most_clicked_products as $row ) : ?>
-									<tr>
-										<td>
-											<strong><?php echo esc_html( $row['title'] ); ?></strong>
-											<br />
-											<span class="description" style="font-size: 0.85em; color: #5f6b7a;">
-												<?php echo esc_html__( 'Product ID:', 'search-analytics-insights' ) . ' ' . absint( $row['post_id'] ); ?>
-											</span>
-										</td>
-										<td><?php echo esc_html( (string) $row['click_count'] ); ?></td>
-										<td><?php echo esc_html( (string) $row['unique_searches'] ); ?></td>
-									</tr>
-								<?php endforeach; ?>
-							<?php endif; ?>
-						</tbody>
-					</table>
-				</div>
+			<div class="vplens-panel">
+				<h2><?php esc_html_e( 'Most Clicked Products from Search', 'search-analytics-insights' ); ?></h2>
+				<table class="widefat striped">
+					<thead>
+						<tr>
+							<th><?php esc_html_e( 'Product Name', 'search-analytics-insights' ); ?></th>
+							<th><?php esc_html_e( 'Total Clicks', 'search-analytics-insights' ); ?></th>
+							<th><?php esc_html_e( 'Unique Searches With Clicks', 'search-analytics-insights' ); ?></th>
+						</tr>
+					</thead>
+					<tbody>
+						<?php if ( empty( $most_clicked_products ) ) : ?>
+							<tr><td colspan="3"><?php esc_html_e( 'No product clicks recorded yet.', 'search-analytics-insights' ); ?></td></tr>
+						<?php else : ?>
+							<?php foreach ( $most_clicked_products as $row ) : ?>
+								<tr>
+									<td>
+										<strong><?php echo esc_html( $row['title'] ); ?></strong>
+										<br />
+										<span class="description">
+											<?php echo esc_html__( 'Product ID:', 'search-analytics-insights' ) . ' ' . absint( $row['post_id'] ); ?>
+										</span>
+									</td>
+									<td><?php echo esc_html( (string) $row['click_count'] ); ?></td>
+									<td><?php echo esc_html( (string) $row['unique_searches'] ); ?></td>
+								</tr>
+							<?php endforeach; ?>
+						<?php endif; ?>
+					</tbody>
+				</table>
 			</div>
 
 			<div class="vplens-summary">
@@ -561,24 +687,22 @@ final class Dashboard {
 				</div>
 
 				<div class="vplens-panel">
-					<h2><?php esc_html_e( 'Searches by Post Type', 'search-analytics-insights' ); ?></h2>
+					<h2><?php esc_html_e( 'Searches by page type', 'search-analytics-insights' ); ?></h2>
 					<table class="widefat striped">
 						<thead>
 							<tr>
-								<th><?php esc_html_e( 'Post Type', 'search-analytics-insights' ); ?></th>
+								<th><?php esc_html_e( 'Searched from', 'search-analytics-insights' ); ?></th>
 								<th><?php esc_html_e( 'Searches', 'search-analytics-insights' ); ?></th>
 							</tr>
 						</thead>
 						<tbody>
 							<?php if ( empty( $searches_by_page_type ) ) : ?>
-								<tr><td colspan="2"><?php esc_html_e( 'No searches by Post type recorded yet.', 'search-analytics-insights' ); ?></td></tr>
+								<tr><td colspan="2"><?php esc_html_e( 'No searches were recorded in this period.', 'search-analytics-insights' ); ?></td></tr>
 							<?php else : ?>
 								<?php foreach ( $searches_by_page_type as $row ) : ?>
 									<tr>
 										<td>
-											<span class="vplens-page-type-badge" style="display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 0.8rem; font-weight: 600; background-color: var(--vplens-accent-soft); color: var(--vplens-accent);">
-												<?php echo esc_html( ! empty( $row['page_type'] ) ? $row['page_type'] : __( 'Other / Unknown', 'search-analytics-insights' ) ); ?>
-											</span>
+											<span class="vplens-page-type-badge"><?php echo esc_html( $this->get_page_type_label( (string) $row['page_type'] ) ); ?></span>
 										</td>
 										<td><?php echo esc_html( (string) $row['search_count'] ); ?></td>
 									</tr>
@@ -612,20 +736,13 @@ final class Dashboard {
 								<tr>
 									<td><?php echo esc_html( (string) $record['search_term'] ); ?></td>
 									<td><?php echo esc_html( (string) $record['search_count'] ); ?></td>
-									<td><?php echo esc_html( (string) $record['last_searched'] ); ?></td>
+									<td><?php echo esc_html( DateRange::format_utc( (string) $record['last_searched'] ) ); ?></td>
 									<td><?php echo esc_html( (string) $record['result_count'] ); ?></td>
 									<td><?php $this->render_page_column( $record ); ?></td>
 									<td><?php echo esc_html( $this->get_user_label( $record ) ); ?></td>
-									<td>
-										<?php
-										$record_id = md5( (string) $record['search_term'] . '-' . $this->get_user_label( $record ) );
-										?>
-										<button type="button" class="button button-small vplens-toggle-details" data-target="vplens-details-<?php echo esc_attr( $record_id ); ?>" data-show-label="<?php echo esc_attr__( 'Details', 'search-analytics-insights' ); ?>" data-hide-label="<?php echo esc_attr__( 'Hide', 'search-analytics-insights' ); ?>">
-											<?php esc_html_e( 'Details', 'search-analytics-insights' ); ?>
-										</button>
-									</td>
+									<td><?php $this->render_details_button( $record, 'grouped' ); ?></td>
 								</tr>
-								<?php $this->render_details_row( $record, 7 ); ?>
+								<?php $this->render_details_row( $record, 7, 'grouped' ); ?>
 							<?php endforeach; ?>
 						<?php endif; ?>
 					</tbody>
@@ -636,23 +753,11 @@ final class Dashboard {
 						<div class="tablenav-pages">
 							<?php
 							$pagination_base = add_query_arg(
-								array_filter(
-									array(
-										'page'        => 'vplens-analytics',
-										'date_from'   => $filters['date_from'],
-										'date_to'     => $filters['date_to'],
-										'search_term' => $filters['search_term'],
-										'no_results'  => $filters['no_results'],
-										'per_page'    => $filters['per_page'],
-										'page_type'   => $filters['page_type'],
-										'page_title'  => $filters['page_title'],
-										'page_url'    => $filters['page_url'],
-										'username'    => $filters['username'],
-										'paged'       => '%#%',
-									),
-									static function ( $value ): bool {
-										return '' !== $value && null !== $value;
-									}
+								array_merge(
+									array( 'page' => 'vplens-analytics' ),
+									$range->query_args(),
+									$this->get_filter_query_args( $filters ),
+									array( 'paged' => '%#%' )
 								),
 								admin_url( 'admin.php' )
 							);
@@ -678,7 +783,15 @@ final class Dashboard {
 
 			<div class="vplens-panel vplens-table-panel">
 				<h2><?php esc_html_e( 'Recent Search Activity', 'search-analytics-insights' ); ?></h2>
-				<p><?php esc_html_e( 'The latest 20 raw search records.', 'search-analytics-insights' ); ?></p>
+				<p>
+					<?php
+					printf(
+						/* translators: %s: number of records. */
+						esc_html( _n( 'The %s most recent search in this view.', 'The %s most recent searches in this view, one row per search.', (int) $filters['per_page'], 'search-analytics-insights' ) ),
+						esc_html( number_format_i18n( (int) $filters['per_page'] ) )
+					);
+					?>
+				</p>
 				<table class="widefat striped">
 					<thead>
 						<tr>
@@ -697,20 +810,13 @@ final class Dashboard {
 							<?php foreach ( $recent_activity as $record ) : ?>
 								<tr>
 									<td><?php echo esc_html( (string) $record['search_term'] ); ?></td>
-									<td><?php echo esc_html( (string) $record['searched_at'] ); ?></td>
+									<td><?php echo esc_html( DateRange::format_utc( (string) $record['searched_at'] ) ); ?></td>
 									<td><?php echo esc_html( (string) $record['result_count'] ); ?></td>
 									<td><?php $this->render_page_column( $record ); ?></td>
 									<td><?php echo esc_html( $this->get_user_label( $record ) ); ?></td>
-									<td>
-										<?php
-										$record_id = ! empty( $record['id'] ) ? (string) $record['id'] : md5( (string) $record['search_term'] . '-' . (string) $record['searched_at'] );
-										?>
-										<button type="button" class="button button-small vplens-toggle-details" data-target="vplens-details-<?php echo esc_attr( $record_id ); ?>" data-show-label="<?php echo esc_attr__( 'Details', 'search-analytics-insights' ); ?>" data-hide-label="<?php echo esc_attr__( 'Hide', 'search-analytics-insights' ); ?>">
-											<?php esc_html_e( 'Details', 'search-analytics-insights' ); ?>
-										</button>
-									</td>
+									<td><?php $this->render_details_button( $record, 'recent' ); ?></td>
 								</tr>
-								<?php $this->render_details_row( $record, 6 ); ?>
+								<?php $this->render_details_row( $record, 6, 'recent' ); ?>
 							<?php endforeach; ?>
 						<?php endif; ?>
 					</tbody>
@@ -737,12 +843,13 @@ final class Dashboard {
 				<p class="vplens-settings-description"><?php esc_html_e( 'Configure the search form, live results, sources, and analytics in one place.', 'search-analytics-insights' ); ?></p>
 				<form method="post" action="options.php">
 					<?php settings_fields( 'vplens_settings' ); ?>
+					<input type="hidden" name="vplens_settings[_sections]" value="<?php echo esc_attr( implode( ',', ( new Settings() )->get_settings_page_sections() ) ); ?>" />
 					<?php
 					if ( isset( $wp_settings_sections['vplens'] ) ) {
 						$first = true;
 						foreach ( (array) $wp_settings_sections['vplens'] as $section ) {
 							$active_class = $first ? 'active' : '';
-							echo '<div class="vplens-customizer-section ' . esc_attr( $active_class ) . '">';
+							echo '<div class="vplens-customizer-section ' . esc_attr( $active_class ) . '" id="' . esc_attr( 'vplens-section-' . sanitize_key( $section['id'] ) ) . '">';
 							echo '<h4 class="vplens-customizer-section-title">';
 							echo esc_html( $section['title'] );
 							echo '<span class="dashicons dashicons-arrow-down"></span>';
@@ -891,8 +998,16 @@ final class Dashboard {
 					<h3><?php esc_html_e( 'Frequently Asked Questions', 'search-analytics-insights' ); ?></h3>
 					<div class="vplens-faq-list">
 						<div>
-							<h4><?php esc_html_e( 'Does this track personal user data?', 'search-analytics-insights' ); ?></h4>
-							<p><?php esc_html_e( 'The plugin is designed to be privacy-friendly. It does not collect raw IP addresses, relying on optional logged-in user IDs and anonymous session IDs to compile search counts.', 'search-analytics-insights' ); ?></p>
+							<h4><?php esc_html_e( 'What does SearchLens store about visitors?', 'search-analytics-insights' ); ?></h4>
+							<p><?php esc_html_e( 'The search term, date, number of results, the page the search was made from and the page that linked to it. It never stores IP addresses or browser details. Logged-in searches are linked to the user only when "Track logged-in users" is on. In Cookie-free mode nothing is stored in the visitor\'s browser; Standard mode adds a 30-minute session cookie.', 'search-analytics-insights' ); ?></p>
+						</div>
+						<div>
+							<h4><?php esc_html_e( 'How do I handle privacy requests?', 'search-analytics-insights' ); ?></h4>
+							<p><?php esc_html_e( 'Searches linked to a user account are included in Tools > Export Personal Data and removed by Tools > Erase Personal Data. Suggested privacy policy text is in Settings > Privacy > Policy Guide.', 'search-analytics-insights' ); ?></p>
+						</div>
+						<div>
+							<h4><?php esc_html_e( 'Which terms appear in the popular and trending lists?', 'search-analytics-insights' ); ?></h4>
+							<p><?php esc_html_e( 'Only terms that found results and were searched at least the minimum number of times. Blocked terms and terms that look like web or email addresses never appear. For full control, switch the lists to "Approved terms only". Lists refresh every 15 minutes.', 'search-analytics-insights' ); ?></p>
 						</div>
 						<div>
 							<h4><?php esc_html_e( 'How are search sources managed?', 'search-analytics-insights' ); ?></h4>
@@ -924,7 +1039,14 @@ final class Dashboard {
 				<h1><?php esc_html_e( 'SearchLens – Search Analytics & Insights', 'search-analytics-insights' ); ?></h1>
 				<p class="vplens-admin-header-subtitle"><?php esc_html_e( 'Privacy-first search activity tracking and reporting.', 'search-analytics-insights' ); ?></p>
 			</div>
-			
+			<hr class="wp-header-end" />
+			<?php
+			// Pages outside Settings must print the "Settings saved." message themselves.
+			if ( in_array( $active_tab, array( 'settings', 'design' ), true ) ) {
+				settings_errors();
+			}
+			?>
+
 			<h2 class="nav-tab-wrapper">
 				<a href="<?php echo esc_url( admin_url( 'admin.php?page=vplens' ) ); ?>" class="nav-tab <?php echo 'dashboard' === $active_tab ? 'nav-tab-active' : ''; ?>">
 					<span class="dashicons dashicons-dashboard"></span> <?php esc_html_e( 'Dashboard', 'search-analytics-insights' ); ?>
@@ -956,24 +1078,88 @@ final class Dashboard {
 	/**
 	 * Normalize incoming filter values.
 	 *
+	 * @param DateRange $range Report date range.
+	 *
 	 * @return array<string, mixed>
 	 */
-	private function get_filters(): array {
-		$page     = isset( $_GET['paged'] ) ? absint( wp_unslash( $_GET['paged'] ) ) : 1; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-		$per_page = isset( $_GET['per_page'] ) ? absint( wp_unslash( $_GET['per_page'] ) ) : 10; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+	private function get_filters( DateRange $range ): array {
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Read-only report filters.
+		$page     = isset( $_GET['paged'] ) ? absint( wp_unslash( $_GET['paged'] ) ) : 1;
+		$per_page = isset( $_GET['per_page'] ) ? absint( wp_unslash( $_GET['per_page'] ) ) : 10;
 
-		return array(
-			'date_from'   => isset( $_GET['date_from'] ) ? sanitize_text_field( wp_unslash( $_GET['date_from'] ) ) : '', // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-			'date_to'     => isset( $_GET['date_to'] ) ? sanitize_text_field( wp_unslash( $_GET['date_to'] ) ) : '', // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-			'search_term' => isset( $_GET['search_term'] ) ? sanitize_text_field( wp_unslash( $_GET['search_term'] ) ) : '', // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-			'no_results'  => isset( $_GET['no_results'] ) ? absint( wp_unslash( $_GET['no_results'] ) ) : 0, // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		$filters = array(
+			'date_from'   => $range->date_from(),
+			'date_to'     => $range->date_to(),
+			'search_term' => isset( $_GET['search_term'] ) ? sanitize_text_field( wp_unslash( $_GET['search_term'] ) ) : '',
+			'no_results'  => isset( $_GET['no_results'] ) ? absint( wp_unslash( $_GET['no_results'] ) ) : 0,
 			'page'        => max( 1, $page ),
 			'per_page'    => max( 1, min( 100, $per_page ) ),
-			'page_type'   => isset( $_GET['page_type'] ) ? sanitize_text_field( wp_unslash( $_GET['page_type'] ) ) : '', // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-			'page_title'  => isset( $_GET['page_title'] ) ? sanitize_text_field( wp_unslash( $_GET['page_title'] ) ) : '', // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-			'page_url'    => isset( $_GET['page_url'] ) ? sanitize_text_field( wp_unslash( $_GET['page_url'] ) ) : '', // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-			'username'    => isset( $_GET['username'] ) ? sanitize_text_field( wp_unslash( $_GET['username'] ) ) : '', // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			'page_type'   => isset( $_GET['page_type'] ) ? sanitize_text_field( wp_unslash( $_GET['page_type'] ) ) : '',
+			'page_title'  => isset( $_GET['page_title'] ) ? sanitize_text_field( wp_unslash( $_GET['page_title'] ) ) : '',
+			'page_url'    => isset( $_GET['page_url'] ) ? sanitize_text_field( wp_unslash( $_GET['page_url'] ) ) : '',
+			'username'    => isset( $_GET['username'] ) ? sanitize_text_field( wp_unslash( $_GET['username'] ) ) : '',
 		);
+		// phpcs:enable WordPress.Security.NonceVerification.Recommended
+
+		return $filters;
+	}
+
+	/**
+	 * Non-date filters as URL arguments, for links that change only the range or page.
+	 *
+	 * @param array<string, mixed> $filters Filters from get_filters().
+	 *
+	 * @return array<string, string|int>
+	 */
+	private function get_filter_query_args( array $filters ): array {
+		$args = array();
+
+		foreach ( array( 'search_term', 'page_type', 'page_title', 'page_url', 'username' ) as $key ) {
+			if ( '' !== (string) $filters[ $key ] ) {
+				$args[ $key ] = (string) $filters[ $key ];
+			}
+		}
+
+		if ( ! empty( $filters['no_results'] ) ) {
+			$args['no_results'] = 1;
+		}
+
+		if ( 10 !== (int) $filters['per_page'] ) {
+			$args['per_page'] = (int) $filters['per_page'];
+		}
+
+		return $args;
+	}
+
+	/**
+	 * Label for a recorded "searched from" page type.
+	 *
+	 * Page types are stored as readable labels, such as "Home" or "Product".
+	 *
+	 * @param string $page_type Stored page type.
+	 *
+	 * @return string
+	 */
+	private function get_page_type_label( string $page_type ): string {
+		return '' !== $page_type ? $page_type : __( 'Other / Unknown', 'search-analytics-insights' );
+	}
+
+	/**
+	 * Stable HTML id suffix for a record's details row.
+	 *
+	 * @param array<string, mixed> $record  Search record.
+	 * @param string               $context Table the row belongs to, so ids stay unique on the page.
+	 *
+	 * @return string
+	 */
+	private function get_record_key( array $record, string $context ): string {
+		if ( ! empty( $record['id'] ) ) {
+			$key = (string) absint( $record['id'] );
+		} else {
+			$key = md5( (string) $record['search_term'] . '-' . $this->get_user_label( $record ) . '-' . (string) ( $record['last_searched'] ?? $record['searched_at'] ?? '' ) );
+		}
+
+		return sanitize_key( $context ) . '-' . $key;
 	}
 
 	/**
@@ -1027,14 +1213,18 @@ final class Dashboard {
 	 *
 	 * @param string     $label Label text.
 	 * @param string|int $value Value text.
+	 * @param string     $note  Optional line under the value.
 	 *
 	 * @return void
 	 */
-	private function render_summary_card( string $label, $value ): void {
+	private function render_summary_card( string $label, $value, string $note = '' ): void {
 		?>
 		<div class="vplens-card">
 			<span class="vplens-card-label"><?php echo esc_html( $label ); ?></span>
 			<span class="vplens-card-value"><?php echo esc_html( (string) $value ); ?></span>
+			<?php if ( '' !== $note ) : ?>
+				<span class="vplens-card-note"><?php echo esc_html( $note ); ?></span>
+			<?php endif; ?>
 		</div>
 		<?php
 	}
@@ -1097,25 +1287,18 @@ final class Dashboard {
 	 *
 	 * @param array<string, mixed> $record  Search record.
 	 * @param int                  $colspan Number of columns to span.
+	 * @param string               $context Table the row belongs to.
 	 *
 	 * @return void
 	 */
-	private function render_details_row( array $record, int $colspan ): void {
+	private function render_details_row( array $record, int $colspan, string $context = 'recent' ): void {
 		$page_title = ! empty( $record['page_title'] ) ? $record['page_title'] : __( 'N/A', 'search-analytics-insights' );
 		$page_url   = ! empty( $record['page_url'] ) ? $record['page_url'] : '';
 		$referrer   = ! empty( $record['referrer'] ) ? $record['referrer'] : __( 'Direct / None', 'search-analytics-insights' );
-		$page_type  = ! empty( $record['page_type'] ) ? $record['page_type'] : __( 'Other / Unknown', 'search-analytics-insights' );
-
-		$record_id = '';
-		if ( ! empty( $record['id'] ) ) {
-			$record_id = (string) $record['id'];
-		} elseif ( ! empty( $record['latest_id'] ) ) {
-			$record_id = (string) $record['latest_id'];
-		} else {
-			$record_id = md5( (string) $record['search_term'] . '-' . (string) ( isset( $record['searched_at'] ) ? $record['searched_at'] : $this->get_user_label( $record ) ) );
-		}
+		$page_type  = ! empty( $record['page_type'] ) ? $this->get_page_type_label( (string) $record['page_type'] ) : __( 'Other / Unknown', 'search-analytics-insights' );
+		$record_id  = $this->get_record_key( $record, $context );
 		?>
-		<tr id="vplens-details-<?php echo esc_attr( $record_id ); ?>" class="vplens-details-row" style="display: none;">
+		<tr id="vplens-details-<?php echo esc_attr( $record_id ); ?>" class="vplens-details-row" hidden>
 			<td colspan="<?php echo esc_attr( (string) $colspan ); ?>">
 				<div class="vplens-details-content" style="padding: 12px 16px; background-color: var(--vplens-surface-alt); border-top: 1px solid var(--vplens-border); border-bottom: 1px solid var(--vplens-border);">
 					<div class="vplens-details-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px;">
@@ -1134,11 +1317,9 @@ final class Dashboard {
 							</div>
 						</div>
 						<div>
-							<strong><?php esc_html_e( 'Post Type:', 'search-analytics-insights' ); ?></strong>
+							<strong><?php esc_html_e( 'Searched from:', 'search-analytics-insights' ); ?></strong>
 							<div>
-								<span class="vplens-page-type-badge" style="display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 0.8rem; font-weight: 600; background-color: var(--vplens-accent-soft); color: var(--vplens-accent);">
-									<?php echo esc_html( $page_type ); ?>
-								</span>
+								<span class="vplens-page-type-badge"><?php echo esc_html( $page_type ); ?></span>
 							</div>
 						</div>
 						<div>
@@ -1171,33 +1352,11 @@ final class Dashboard {
 		$this->render_tabbed_page(
 			'design',
 			function () use ( $design ) {
-				$current_screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
 				?>
-				<!-- Screen ID: <?php echo esc_html( $current_screen ? $current_screen->id : 'unknown' ); ?> -->
 				<div class="vplens-customizer-container">
 					<form method="post" action="options.php" class="vplens-customizer-form">
 						<?php settings_fields( 'vplens_settings' ); ?>
-						
-						<!-- Keep other settings intact -->
-						<?php
-						$all_settings = get_option( 'vplens_settings', array() );
-						foreach ( $all_settings as $section_key => $section_data ) {
-							if ( 'design' === $section_key ) {
-								continue;
-							}
-							if ( is_array( $section_data ) ) {
-								foreach ( $section_data as $field_key => $field_val ) {
-									if ( is_array( $field_val ) ) {
-										foreach ( $field_val as $sub_key => $sub_val ) {
-											echo '<input type="hidden" name="vplens_settings[' . esc_attr( $section_key ) . '][' . esc_attr( $field_key ) . '][' . esc_attr( $sub_key ) . ']" value="' . esc_attr( $sub_val ) . '" />';
-										}
-									} else {
-										echo '<input type="hidden" name="vplens_settings[' . esc_attr( $section_key ) . '][' . esc_attr( $field_key ) . ']" value="' . esc_attr( $field_val ) . '" />';
-									}
-								}
-							}
-						}
-						?>
+						<input type="hidden" name="vplens_settings[_sections]" value="design" />
 
 						<div class="vplens-customizer-sidebar">
 							<div class="vplens-customizer-header">

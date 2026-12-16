@@ -1,18 +1,28 @@
+/**
+ * SearchLens live search.
+ *
+ * Depends on the shared helpers in frontend.js (window.VPLens).
+ */
 (function () {
 	'use strict';
 
+	const VPLens = window.VPLens;
 	const states = new WeakMap();
+
+	if (!VPLens || !VPLens.search) {
+		return;
+	}
 
 	function getState(wrapper) {
 		if (!states.has(wrapper)) {
-			states.set(
-				wrapper,
-				{
-					timer: null,
-					controller: null,
-					activeIndex: -1,
-				}
-			);
+			states.set(wrapper, {
+				timer: null,
+				controller: null,
+				seq: 0,
+				activeIndex: -1,
+				searchId: null,
+				intent: VPLens.createIntent(),
+			});
 		}
 
 		return states.get(wrapper);
@@ -24,8 +34,17 @@
 		return {
 			loading: wrapper.getAttribute('data-loading-text') || i18n.loading || 'Searching...',
 			empty: wrapper.getAttribute('data-empty-text') || i18n.empty || 'No results found.',
-			minimum: wrapper.getAttribute('data-min-chars-text') || i18n.minimum || 'Type at least 2 characters to search.',
-			error: wrapper.getAttribute('data-error-text') || i18n.error || 'Unable to search right now.',
+			error: wrapper.getAttribute('data-error-text') || i18n.error || 'Search is temporarily unavailable.',
+		};
+	}
+
+	function getOptions(wrapper) {
+		return {
+			ajaxUrl: wrapper.getAttribute('data-ajax-url'),
+			nonce: wrapper.getAttribute('data-nonce'),
+			action: wrapper.getAttribute('data-action'),
+			clickAction: wrapper.getAttribute('data-click-action'),
+			limit: wrapper.getAttribute('data-limit') || '',
 		};
 	}
 
@@ -44,15 +63,15 @@
 
 	function setResultsVisibility(wrapper, isVisible) {
 		const resultsWrap = wrapper.querySelector('.vplens-ajax-search-results-wrap');
+		const input = wrapper.querySelector('.vplens-ajax-search-input');
 
 		if (resultsWrap) {
 			resultsWrap.style.display = isVisible ? 'block' : 'none';
 		}
-	}
 
-	function hideResultsUI(wrapper) {
-		setStatus(wrapper, '', false);
-		setResultsVisibility(wrapper, false);
+		if (input) {
+			input.setAttribute('aria-expanded', isVisible ? 'true' : 'false');
+		}
 	}
 
 	function clearResults(wrapper) {
@@ -64,16 +83,39 @@
 		}
 
 		if (input) {
-			input.setAttribute('aria-expanded', 'false');
 			input.removeAttribute('aria-activedescendant');
 		}
 
 		getState(wrapper).activeIndex = -1;
+		setResultsVisibility(wrapper, false);
 	}
 
-	function renderResults(wrapper, items) {
+	function closeResults(wrapper) {
+		clearResults(wrapper);
+		setStatus(wrapper, '', false);
+	}
+
+	/**
+	 * Stop any pending or running request, so a late reply cannot overwrite
+	 * newer results.
+	 */
+	function cancelPending(wrapper) {
+		const state = getState(wrapper);
+
+		window.clearTimeout(state.timer);
+		state.timer = null;
+		state.seq++;
+
+		if (state.controller) {
+			state.controller.abort();
+			state.controller = null;
+		}
+	}
+
+	function renderResults(wrapper, items, searchId) {
 		const results = wrapper.querySelector('.vplens-ajax-search-results');
 		const input = wrapper.querySelector('.vplens-ajax-search-input');
+		const form = wrapper.querySelector('.vplens-ajax-search-form');
 		const showFeaturedImages = '1' === wrapper.getAttribute('data-show-featured-images');
 		const showPostTypeLabel = '1' === wrapper.getAttribute('data-show-post-type-label');
 		const state = getState(wrapper);
@@ -87,7 +129,7 @@
 		const wcShowFeatured = '1' === wrapper.getAttribute('data-wc-show-featured');
 		const wcShowViewAll = '1' === wrapper.getAttribute('data-wc-show-view-all');
 		const wcViewAllLabel = wrapper.getAttribute('data-wc-view-all-label') || 'See all results';
-		const searchId = wrapper.getAttribute('data-last-search-id') || '';
+		const optionPrefix = (results ? results.id : 'vplens-ajax-search-results') + '-option-';
 
 		if (!results || !input) {
 			return;
@@ -95,11 +137,10 @@
 
 		results.innerHTML = '';
 		state.activeIndex = -1;
+		input.removeAttribute('aria-activedescendant');
 
 		if (!items.length) {
-			input.setAttribute('aria-expanded', 'false');
 			clearResults(wrapper);
-			setResultsVisibility(wrapper, false);
 			return;
 		}
 
@@ -114,13 +155,12 @@
 
 					li.className = 'vplens-ajax-search-result vplens-ajax-search-result--product';
 					li.setAttribute('role', 'option');
-					li.id = 'vplens-ajax-search-option-' + index;
+					li.id = optionPrefix + index;
 
 					link.className = 'vplens-ajax-search-link';
 					link.href = item.url || '#';
 					link.tabIndex = -1;
-					link.setAttribute('data-post-id', item.id);
-					link.setAttribute('data-search-id', searchId);
+					VPLens.markResultLink(link, item, searchId);
 
 					imageWrap.className = 'vplens-ajax-search-image-wrap';
 					if (showFeaturedImages) {
@@ -216,13 +256,12 @@
 
 					li.className = 'vplens-ajax-search-result';
 					li.setAttribute('role', 'option');
-					li.id = 'vplens-ajax-search-option-' + index;
+					li.id = optionPrefix + index;
 
 					link.className = 'vplens-ajax-search-link';
 					link.href = item.url || '#';
 					link.tabIndex = -1;
-					link.setAttribute('data-post-id', item.id);
-					link.setAttribute('data-search-id', searchId);
+					VPLens.markResultLink(link, item, searchId);
 
 					imageWrap.className = 'vplens-ajax-search-image-wrap';
 
@@ -263,23 +302,26 @@
 			const viewAllLink = document.createElement('a');
 
 			viewAllLi.className = 'vplens-ajax-search-result vplens-ajax-search-result--view-all';
+			viewAllLi.setAttribute('role', 'option');
+			viewAllLi.id = optionPrefix + 'all';
 			viewAllLink.className = 'vplens-ajax-search-link vplens-ajax-search-link--view-all';
 			viewAllLink.textContent = wcViewAllLabel;
-			viewAllLink.href = wrapper.querySelector('.vplens-ajax-search-form').action + '?s=' + encodeURIComponent(input.value.trim()) + '&post_type=product';
-			
+			viewAllLink.tabIndex = -1;
+			viewAllLink.href = VPLens.searchUrl(form ? form.getAttribute('action') : '/', input.value.trim(), state.intent.current(), { post_type: 'product' });
+
 			viewAllLi.appendChild(viewAllLink);
 			results.appendChild(viewAllLi);
 		}
 
-		input.setAttribute('aria-expanded', 'true');
 		setResultsVisibility(wrapper, true);
 	}
 
 	function updateActiveItem(wrapper, direction) {
 		const state = getState(wrapper);
 		const items = wrapper.querySelectorAll('.vplens-ajax-search-result');
+		const input = wrapper.querySelector('.vplens-ajax-search-input');
 
-		if (!items.length) {
+		if (!items.length || !input) {
 			return;
 		}
 
@@ -293,260 +335,185 @@
 			state.activeIndex = 0;
 		}
 
-		items.forEach(
-			function (item, index) {
-				const link = item.querySelector('a');
-				item.classList.toggle('is-active', index === state.activeIndex);
+		// Focus stays in the input (combobox pattern); the active option is
+		// announced through aria-activedescendant.
+		items.forEach(function (item, index) {
+			const isActive = index === state.activeIndex;
+			item.classList.toggle('is-active', isActive);
+			item.setAttribute('aria-selected', isActive ? 'true' : 'false');
 
-				if (index === state.activeIndex && link) {
-					link.focus({ preventScroll: true });
-					const input = wrapper.querySelector('.vplens-ajax-search-input');
+			if (isActive) {
+				input.setAttribute('aria-activedescendant', item.id);
 
-					if (input) {
-						input.setAttribute('aria-activedescendant', item.id);
-					}
+				if (item.scrollIntoView) {
+					item.scrollIntoView({ block: 'nearest' });
 				}
 			}
-		);
+		});
 	}
 
 	function fetchResults(wrapper, term) {
 		const state = getState(wrapper);
-		const ajaxUrl = wrapper.getAttribute('data-ajax-url');
-		const nonce = wrapper.getAttribute('data-nonce');
-		const action = wrapper.getAttribute('data-action');
-		const limit = wrapper.getAttribute('data-limit') || '10';
+		const options = getOptions(wrapper);
 		const strings = getStrings(wrapper);
+		const input = wrapper.querySelector('.vplens-ajax-search-input');
 
-		if (!ajaxUrl || !nonce || !action) {
+		if (!options.ajaxUrl || !options.action) {
 			return;
 		}
 
-		if (state.controller) {
-			state.controller.abort();
-		}
+		cancelPending(wrapper);
 
-		state.controller = new AbortController();
+		const seq = state.seq;
+		const controller = new AbortController();
+		state.controller = controller;
 		setStatus(wrapper, strings.loading, true);
 
-		const params = new URLSearchParams();
-		params.append('action', action);
-		params.append('nonce', nonce);
-		params.append('term', term);
-		params.append('limit', limit);
+		if (input) {
+			input.setAttribute('aria-busy', 'true');
+		}
 
-		const pageTitle = window.vplens_data && window.vplens_data.page_title ? window.vplens_data.page_title : document.title;
-		const pageUrl   = window.vplens_data && window.vplens_data.page_url ? window.vplens_data.page_url : window.location.href;
-		const pageType  = window.vplens_data && window.vplens_data.page_type ? window.vplens_data.page_type : (window.VPLens && window.VPLens.getPageType ? window.VPLens.getPageType() : 'Other');
-
-		params.append('page_title', pageTitle);
-		params.append('page_url', pageUrl);
-		params.append('referrer', document.referrer);
-		params.append('page_type', pageType);
-
-		fetch(
-			ajaxUrl,
-			{
-				method: 'POST',
-				credentials: 'same-origin',
-				headers: {
-					'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-				},
-				body: params.toString(),
-				signal: state.controller.signal,
-			}
-		)
-			.then(
-				function (response) {
-					return response.json();
+		VPLens.search(options, term, state.intent.current(), controller.signal)
+			.then(function (response) {
+				if (seq !== state.seq) {
+					return;
 				}
-			)
-			.then(
-				function (data) {
-					if (data.data && data.data.search_id) {
-						wrapper.setAttribute('data-last-search-id', data.data.search_id);
-					} else {
-						wrapper.removeAttribute('data-last-search-id');
-					}
 
-					const items = data.data && Array.isArray(data.data.items) ? data.data.items : [];
-					if (!items.length) {
-						clearResults(wrapper);
-						setResultsVisibility(wrapper, false);
-						setStatus(wrapper, strings.empty, false);
-						return;
-					}
-
-					renderResults(wrapper, items);
-					setStatus(wrapper, '', false);
-				}
-			)
-			.catch(
-				function () {
-					if (state.controller.signal.aborted) {
-						return;
-					}
-
+				if (!response.ok) {
 					clearResults(wrapper);
 					setStatus(wrapper, strings.error, false);
-					setResultsVisibility(wrapper, false);
+					return;
 				}
-			)
-			.finally(
-				function () {
+
+				const items = Array.isArray(response.data.items) ? response.data.items : [];
+				state.searchId = response.data.search_id || null;
+
+				if (!items.length) {
+					clearResults(wrapper);
+					setStatus(wrapper, strings.empty, false);
+					return;
+				}
+
+				renderResults(wrapper, items, state.searchId);
+				setStatus(wrapper, '', false);
+			})
+			.catch(function () {
+				if (seq !== state.seq || controller.signal.aborted) {
+					return;
+				}
+
+				clearResults(wrapper);
+				setStatus(wrapper, strings.error, false);
+			})
+			.finally(function () {
+				if (seq === state.seq) {
 					state.controller = null;
-					const input = wrapper.querySelector('.vplens-ajax-search-input');
 
 					if (input) {
 						input.removeAttribute('aria-busy');
 					}
 				}
-			);
+			});
 	}
 
 	function handleInput(wrapper, event) {
-		const input = event.target;
-		const term = input.value.trim();
+		const term = event.target.value.trim();
 		const state = getState(wrapper);
 		const minChars = parseInt(wrapper.getAttribute('data-min-chars') || '2', 10);
 		const debounce = parseInt(wrapper.getAttribute('data-debounce') || '300', 10);
-		const strings = getStrings(wrapper);
 
-		if (state.timer) {
-			window.clearTimeout(state.timer);
-		}
+		cancelPending(wrapper);
 
 		if (term.length < minChars) {
-			clearResults(wrapper);
-			hideResultsUI(wrapper);
+			state.intent.finish();
+			closeResults(wrapper);
 			return;
 		}
 
-		input.setAttribute('aria-busy', 'true');
-		state.timer = window.setTimeout(
-			function () {
-				fetchResults(wrapper, term);
-			},
-			debounce
-		);
+		state.intent.forInput();
+		state.timer = window.setTimeout(function () {
+			fetchResults(wrapper, term);
+		}, debounce);
+	}
+
+	function followLink(wrapper, link) {
+		const state = getState(wrapper);
+
+		VPLens.sendClick(getOptions(wrapper), link);
+		state.intent.finish();
+		cancelPending(wrapper);
+		closeResults(wrapper);
 	}
 
 	function initWrapper(wrapper) {
 		const input = wrapper.querySelector('.vplens-ajax-search-input');
 		const form = wrapper.querySelector('.vplens-ajax-search-form');
 
-		if (!input || !form) {
+		if (!input || !form || wrapper.hasAttribute('data-vplens-ready')) {
 			return;
 		}
 
-		hideResultsUI(wrapper);
+		wrapper.setAttribute('data-vplens-ready', '1');
+		closeResults(wrapper);
 
 		input.addEventListener('input', handleInput.bind(null, wrapper));
-		input.addEventListener(
-			'keydown',
-			function (event) {
-				if ('ArrowDown' === event.key) {
-					event.preventDefault();
-					updateActiveItem(wrapper, 1);
-					return;
-				}
-
-				if ('ArrowUp' === event.key) {
-					event.preventDefault();
-					updateActiveItem(wrapper, -1);
-					return;
-				}
-
-				if ('Escape' === event.key) {
-					clearResults(wrapper);
-					hideResultsUI(wrapper);
-				}
-			}
-		);
-
-		function trackClick(searchId, postId) {
-			const ajaxUrl = wrapper.getAttribute('data-ajax-url');
-			const nonce = wrapper.getAttribute('data-nonce');
-			const clickAction = wrapper.getAttribute('data-click-action') || 'vplens_click';
-
-			if (!ajaxUrl || !nonce || !searchId || !postId) {
+		input.addEventListener('keydown', function (event) {
+			if ('ArrowDown' === event.key) {
+				event.preventDefault();
+				updateActiveItem(wrapper, 1);
 				return;
 			}
 
-			const params = new URLSearchParams();
-			params.append('action', clickAction);
-			params.append('nonce', nonce);
-			params.append('search_id', searchId);
-			params.append('post_id', postId);
-
-			if (navigator.sendBeacon) {
-				navigator.sendBeacon(ajaxUrl, params);
-			} else {
-				fetch(
-					ajaxUrl,
-					{
-						method: 'POST',
-						credentials: 'same-origin',
-						headers: {
-							'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-						},
-						body: params.toString(),
-						keepalive: true
-					}
-				).catch(function () {});
-			}
-		}
-
-		form.addEventListener(
-			'submit',
-			function (event) {
+			if ('ArrowUp' === event.key) {
 				event.preventDefault();
-
-				const state = getState(wrapper);
-				const items = wrapper.querySelectorAll('.vplens-ajax-search-result');
-				const activeResult = state.activeIndex >= 0 ? items[state.activeIndex] : null;
-				const link = activeResult ? activeResult.querySelector('a') : null;
-
-				if (link && link.href) {
-					const postId = link.getAttribute('data-post-id');
-					const searchId = link.getAttribute('data-search-id');
-					if (postId && searchId) {
-						trackClick(searchId, postId);
-					}
-					window.location.href = link.href;
-					return;
-				}
-
-				input.dispatchEvent(new Event('input', { bubbles: true }));
+				updateActiveItem(wrapper, -1);
+				return;
 			}
-		);
 
-		wrapper.addEventListener(
-			'click',
-			function (event) {
-				const link = event.target.closest('.vplens-ajax-search-link');
-
-				if (link) {
-					const postId = link.getAttribute('data-post-id');
-					const searchId = link.getAttribute('data-search-id');
-					if (postId && searchId) {
-						trackClick(searchId, postId);
-					}
-					clearResults(wrapper);
-					hideResultsUI(wrapper);
-				}
+			if ('Escape' === event.key) {
+				cancelPending(wrapper);
+				closeResults(wrapper);
 			}
-		);
+		});
 
-		document.addEventListener(
-			'click',
-			function (event) {
-				if (!wrapper.contains(event.target)) {
-					clearResults(wrapper);
-					hideResultsUI(wrapper);
-				}
+		form.addEventListener('submit', function (event) {
+			const state = getState(wrapper);
+			const items = wrapper.querySelectorAll('.vplens-ajax-search-result');
+			const activeResult = state.activeIndex >= 0 ? items[state.activeIndex] : null;
+			const link = activeResult ? activeResult.querySelector('a') : null;
+
+			if (link && link.href) {
+				event.preventDefault();
+				followLink(wrapper, link);
+				window.location.href = link.href;
+				return;
 			}
-		);
+
+			if ('' === input.value.trim()) {
+				event.preventDefault();
+				return;
+			}
+
+			// Let the browser go to the normal results page. The intent ID
+			// travels with it, so the live search row becomes this search.
+			VPLens.addSearchContext(form, state.intent.current());
+			state.intent.finish();
+			cancelPending(wrapper);
+		});
+
+		wrapper.addEventListener('click', function (event) {
+			const link = event.target.closest('.vplens-ajax-search-link');
+
+			if (link) {
+				followLink(wrapper, link);
+			}
+		});
+
+		document.addEventListener('click', function (event) {
+			if (!wrapper.contains(event.target)) {
+				closeResults(wrapper);
+			}
+		});
 	}
 
 	function init() {

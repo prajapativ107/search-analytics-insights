@@ -40,7 +40,7 @@ final class SearchWidget extends \WP_Widget {
 	 */
 	public function __construct() {
 		parent::__construct(
-			'vplens_search_widget',
+			Constants::WIDGET_ID_BASE,
 			__( 'SearchLens Search Widget', 'search-analytics-insights' ),
 			array(
 				'description'                 => __( 'Displays a search icon that opens a search form.', 'search-analytics-insights' ),
@@ -90,7 +90,7 @@ final class SearchWidget extends \WP_Widget {
 			array(
 				'loading' => __( 'Searching...', 'search-analytics-insights' ),
 				'empty'   => __( 'No results found.', 'search-analytics-insights' ),
-				'error'   => __( 'Unable to search right now.', 'search-analytics-insights' ),
+				'error'   => __( 'Search is temporarily unavailable.', 'search-analytics-insights' ),
 			)
 		);
 
@@ -103,13 +103,15 @@ final class SearchWidget extends \WP_Widget {
 			data-ajax-url="<?php echo esc_attr( admin_url( 'admin-ajax.php' ) ); ?>"
 			data-ajax-nonce="<?php echo esc_attr( wp_create_nonce( Constants::NONCE_ACTION ) ); ?>"
 			data-ajax-action="<?php echo esc_attr( Constants::AJAX_ACTION_SEARCH ); ?>"
+			data-click-action="<?php echo esc_attr( Constants::AJAX_ACTION_CLICK ); ?>"
+			data-debounce="<?php echo esc_attr( (string) $settings->get_debounce_time() ); ?>"
 			data-min-chars="<?php echo esc_attr( (string) $settings->get_minimum_characters() ); ?>"
 			data-limit="<?php echo esc_attr( (string) $settings->get_max_results() ); ?>"
 			data-show-featured-images="<?php echo esc_attr( $settings->get_show_featured_images() ? '1' : '0' ); ?>"
 			data-show-post-type-label="<?php echo esc_attr( $settings->get_show_post_type_label() ? '1' : '0' ); ?>"
 			data-loading-text="<?php echo esc_attr__( 'Searching...', 'search-analytics-insights' ); ?>"
 			data-empty-text="<?php echo esc_attr( $settings->get_no_results_message() ); ?>"
-			data-error-text="<?php echo esc_attr__( 'Unable to search right now.', 'search-analytics-insights' ); ?>"
+			data-error-text="<?php echo esc_attr__( 'Search is temporarily unavailable.', 'search-analytics-insights' ); ?>"
 		>
 			<button
 				type="button"
@@ -154,7 +156,7 @@ final class SearchWidget extends \WP_Widget {
 					<?php if ( $ajax_enabled ) : ?>
 						<div class="vplens-search-status" aria-live="polite" aria-atomic="true"></div>
 						<div class="vplens-search-results-wrap" hidden>
-							<ul class="vplens-search-results" role="listbox"></ul>
+							<ul id="<?php echo esc_attr( $popup_id . '-results' ); ?>" class="vplens-search-results" role="listbox" aria-label="<?php esc_attr_e( 'Search suggestions', 'search-analytics-insights' ); ?>"></ul>
 						</div>
 					<?php endif; ?>
 				</div>

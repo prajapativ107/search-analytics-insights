@@ -10,8 +10,8 @@ Only the latest stable version of SearchLens is supported with security patches.
 
 | Version | Supported |
 | :--- | :--- |
-| **1.0.x** |  Yes (Active Support) |
-| **< 1.0.0** | ❌ No |
+| **1.2.x** | ✅ Yes (Active Support) |
+| **< 1.2.0** | ❌ No |
 
 ---
 

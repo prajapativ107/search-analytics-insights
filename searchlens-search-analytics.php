@@ -1,9 +1,9 @@
 <?php
 /**
  * Plugin Name: SearchLens – Search Analytics & Insights
- * Plugin URI: https://wordpress.org/plugins/
+ * Plugin URI: https://wordpress.org/plugins/search-analytics-insights/
  * Description: Track WordPress site searches and provide analytics for administrators.
- * Version: 1.1.0
+ * Version: 1.2.0
  * Requires at least: 6.2
  * Requires PHP: 8.0
  * Author: Vivek Prajapati
@@ -26,6 +26,7 @@ define( 'VPLENS_URL', plugin_dir_url( __FILE__ ) );
 require_once VPLENS_PATH . 'includes/Core/Constants.php';
 require_once VPLENS_PATH . 'includes/Core/Autoloader.php';
 require_once VPLENS_PATH . 'includes/Database/Schema.php';
+require_once VPLENS_PATH . 'includes/Database/Migrator.php';
 require_once VPLENS_PATH . 'includes/Core/Activator.php';
 require_once VPLENS_PATH . 'includes/Core/Deactivator.php';
 require_once VPLENS_PATH . 'includes/Core/Uninstaller.php';

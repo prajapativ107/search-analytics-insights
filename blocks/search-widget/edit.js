@@ -82,7 +82,7 @@
 					el(
 						'div',
 						{ className: 'vplens-search-preview' },
-						__( 'VPLens Search Form Preview', 'search-analytics-insights' )
+						__( 'The search form appears here on your site.', 'search-analytics-insights' )
 					)
 				)
 			)

@@ -100,7 +100,7 @@ defined( 'ABSPATH' ) || exit;
 		data-show-post-type-label="<?php echo esc_attr( $settings->get_show_post_type_label() ? '1' : '0' ); ?>"
 		data-loading-text="<?php echo esc_attr__( 'Searching...', 'search-analytics-insights' ); ?>"
 		data-empty-text="<?php echo esc_attr__( 'No results found.', 'search-analytics-insights' ); ?>"
-		data-error-text="<?php echo esc_attr__( 'Unable to search right now.', 'search-analytics-insights' ); ?>"
+		data-error-text="<?php echo esc_attr__( 'Search is temporarily unavailable.', 'search-analytics-insights' ); ?>"
 	>
 		<button
 			type="button"

@@ -29,19 +29,37 @@ final class WidgetManager {
 	/**
 	 * Register hooks.
 	 *
+	 * The widget itself is registered by register(), which the plugin hooks to
+	 * `widgets_init` before `init`. This method is kept for compatibility.
+	 *
 	 * @return void
 	 */
 	public function register_hooks(): void {
-		add_action( 'widgets_init', array( $this, 'register_widgets' ) );
+		if ( ! did_action( 'widgets_init' ) ) {
+			add_action( 'widgets_init', array( $this, 'register_widgets' ) );
+		}
 	}
 
 	/**
-	 * Register the widget classes.
+	 * Register the plugin widgets.
 	 *
 	 * @return void
 	 */
 	public function register_widgets(): void {
 		SearchWidget::set_settings( $this->settings );
 		register_widget( SearchWidget::class );
+	}
+
+	/**
+	 * Register the plugin widgets on `widgets_init`.
+	 *
+	 * WordPress fires `widgets_init` during `init` at priority 1, before the
+	 * plugin boots its modules at priority 5, so this runs from a hook added
+	 * when the plugin loads.
+	 *
+	 * @return void
+	 */
+	public static function register(): void {
+		( new self( new Settings() ) )->register_widgets();
 	}
 }

@@ -16,7 +16,13 @@ defined( 'ABSPATH' ) || exit;
  */
 final class Schema {
 	/**
-	 * Create or update the custom table.
+	 * Create or update the custom tables.
+	 *
+	 * Uses dbDelta, so it only adds missing columns and indexes. It never drops
+	 * or rewrites existing data, and it is safe to run more than once. Index
+	 * prefixes of 191 characters keep new installs within the 767-byte limit of
+	 * older MySQL versions; dbDelta ignores prefix length when comparing indexes,
+	 * so existing installs keep their current indexes.
 	 *
 	 * @return void
 	 */
@@ -45,16 +51,20 @@ final class Schema {
 			referrer text NULL DEFAULT NULL,
 			page_type varchar(50) NULL DEFAULT NULL,
 			created_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			query_id char(32) NULL DEFAULT NULL,
 			PRIMARY KEY  (id),
-			KEY search_term (search_term),
+			KEY search_term (search_term(191)),
 			KEY search_term_hash (search_term_hash),
 			KEY source (source),
-			KEY matched_post_types (matched_post_types),
+			KEY matched_post_types (matched_post_types(191)),
 			KEY searched_at (searched_at),
 			KEY user_id (user_id),
 			KEY session_id (session_id),
 			KEY blog_id (blog_id),
-			KEY page_type (page_type)
+			KEY page_type (page_type),
+			UNIQUE KEY query_id (query_id),
+			KEY term_hash_date (search_term_hash,searched_at),
+			KEY results_date (result_count,searched_at)
 		) {$charset_collate};";
 
 		$sql_clicks = "CREATE TABLE {$table_clicks} (
@@ -65,6 +75,7 @@ final class Schema {
 			user_id bigint(20) unsigned NULL DEFAULT NULL,
 			session_id char(64) NULL DEFAULT NULL,
 			created_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			position smallint(5) unsigned NULL DEFAULT NULL,
 			PRIMARY KEY  (id),
 			KEY search_id (search_id),
 			KEY post_id (post_id),
@@ -75,5 +86,52 @@ final class Schema {
 
 		dbDelta( $sql );
 		dbDelta( $sql_clicks );
+	}
+
+	/**
+	 * Check that the current schema has the columns this version needs.
+	 *
+	 * @return bool
+	 */
+	public static function is_current(): bool {
+		return self::column_exists( Constants::table_name(), 'query_id' )
+			&& self::column_exists( Constants::table_clicks_name(), 'position' );
+	}
+
+	/**
+	 * Check whether a table exists.
+	 *
+	 * @param string $table Table name.
+	 *
+	 * @return bool
+	 */
+	public static function table_exists( string $table ): bool {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$found = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) );
+
+		return $table === $found;
+	}
+
+	/**
+	 * Check whether a column exists in a table.
+	 *
+	 * @param string $table  Table name.
+	 * @param string $column Column name.
+	 *
+	 * @return bool
+	 */
+	public static function column_exists( string $table, string $column ): bool {
+		global $wpdb;
+
+		if ( ! self::table_exists( $table ) ) {
+			return false;
+		}
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$found = $wpdb->get_var( $wpdb->prepare( 'SHOW COLUMNS FROM %i LIKE %s', $table, $wpdb->esc_like( $column ) ) );
+
+		return $column === $found;
 	}
 }

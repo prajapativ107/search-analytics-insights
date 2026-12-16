@@ -8,6 +8,7 @@
 namespace VPLens\Admin;
 
 use VPLens\Core\Constants;
+use VPLens\Tracking\TermFilter;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -23,6 +24,7 @@ final class Settings {
 	private const SECTION_SEARCH_SOURCES          = 'vplens_search_sources';
 	private const SECTION_ANALYTICS               = 'vplens_analytics';
 	private const SECTION_WOOCOMMERCE             = 'vplens_woocommerce';
+	private const SECTION_PUBLIC_LISTS            = 'vplens_public_lists';
 	private const DEFAULT_PLACEHOLDER             = 'Search posts and pages...';
 	private const DEFAULT_BUTTON_TEXT             = 'Search';
 	private const DEFAULT_NO_RESULTS_MESSAGE      = 'No results found.';
@@ -30,7 +32,48 @@ final class Settings {
 	private const DEFAULT_MINIMUM_CHARACTERS      = 2;
 	private const DEFAULT_DEBOUNCE_TIME           = 300;
 	private const DEFAULT_SEARCH_RETENTION_PERIOD = 30;
-	private const DISALLOWED_TYPES                = array(
+	private const DEFAULT_PUBLIC_MIN_COUNT        = 2;
+
+	/**
+	 * Option sections, in storage order.
+	 */
+	public const SECTIONS = array( 'search_form', 'ajax_search', 'search_results', 'search_sources', 'analytics', 'public_lists', 'woocommerce', 'design' );
+
+	/**
+	 * Checkbox keys per section. A checkbox that is not ticked is not sent by
+	 * the browser, so a submitted section without the key means "off".
+	 * Design keys are "group.key".
+	 */
+	private const BOOLEAN_KEYS = array(
+		'search_form'    => array( 'show_button' ),
+		'ajax_search'    => array( 'enabled' ),
+		'search_results' => array( 'show_featured_images', 'show_post_type_label' ),
+		'search_sources' => array( 'load_all_public_post_types' ),
+		'analytics'      => array( 'track_logged_in_users', 'track_guests', 'exclude_bots', 'exclude_url_email_terms' ),
+		'public_lists'   => array(),
+		'woocommerce'    => array( 'enabled', 'show_price', 'show_stock', 'show_sku', 'show_sale_badge', 'show_featured_badge', 'show_view_all', 'show_loader' ),
+		'design'         => array( 'button.show_icon', 'icon.show' ),
+	);
+
+	/**
+	 * Multi-checkbox keys per section. When none is ticked the key is not sent.
+	 */
+	private const LIST_KEYS = array(
+		'search_sources' => array( 'searchable_post_types' ),
+		'analytics'      => array( 'excluded_roles' ),
+		'woocommerce'    => array( 'search_fields' ),
+	);
+
+	/**
+	 * Normalized settings for the current request, keyed on the stored value.
+	 *
+	 * @var array{key: mixed, value: array<string, array<string, mixed>>|null}
+	 */
+	private static array $cache    = array(
+		'key'   => null,
+		'value' => null,
+	);
+	private const DISALLOWED_TYPES = array(
 		'revision',
 		'nav_menu_item',
 		'attachment',
@@ -84,7 +127,8 @@ final class Settings {
 			__( 'Placeholder text', 'search-analytics-insights' ),
 			array( $this, 'render_placeholder_field' ),
 			self::PAGE_SLUG,
-			self::SECTION_SEARCH_FORM
+			self::SECTION_SEARCH_FORM,
+			array( 'label_for' => $this->field_id( 'search_form', 'placeholder' ) )
 		);
 
 		add_settings_field(
@@ -92,7 +136,8 @@ final class Settings {
 			__( 'Button text', 'search-analytics-insights' ),
 			array( $this, 'render_button_text_field' ),
 			self::PAGE_SLUG,
-			self::SECTION_SEARCH_FORM
+			self::SECTION_SEARCH_FORM,
+			array( 'label_for' => $this->field_id( 'search_form', 'button_text' ) )
 		);
 
 		add_settings_field(
@@ -123,7 +168,8 @@ final class Settings {
 			__( 'Minimum characters', 'search-analytics-insights' ),
 			array( $this, 'render_minimum_characters_field' ),
 			self::PAGE_SLUG,
-			self::SECTION_AJAX_SEARCH
+			self::SECTION_AJAX_SEARCH,
+			array( 'label_for' => $this->field_id( 'ajax_search', 'minimum_characters' ) )
 		);
 
 		add_settings_field(
@@ -131,7 +177,8 @@ final class Settings {
 			__( 'Maximum results', 'search-analytics-insights' ),
 			array( $this, 'render_maximum_results_field' ),
 			self::PAGE_SLUG,
-			self::SECTION_AJAX_SEARCH
+			self::SECTION_AJAX_SEARCH,
+			array( 'label_for' => $this->field_id( 'ajax_search', 'maximum_results' ) )
 		);
 
 		add_settings_field(
@@ -139,7 +186,8 @@ final class Settings {
 			__( 'Debounce time', 'search-analytics-insights' ),
 			array( $this, 'render_debounce_time_field' ),
 			self::PAGE_SLUG,
-			self::SECTION_AJAX_SEARCH
+			self::SECTION_AJAX_SEARCH,
+			array( 'label_for' => $this->field_id( 'ajax_search', 'debounce_time' ) )
 		);
 
 		add_settings_section(
@@ -196,9 +244,9 @@ final class Settings {
 		);
 
 		add_settings_field(
-			'track_logged_in_users',
-			__( 'Track logged-in users', 'search-analytics-insights' ),
-			array( $this, 'render_track_logged_in_users_field' ),
+			'tracking_mode',
+			__( 'Tracking mode', 'search-analytics-insights' ),
+			array( $this, 'render_tracking_mode_field' ),
 			self::PAGE_SLUG,
 			self::SECTION_ANALYTICS
 		);
@@ -212,11 +260,86 @@ final class Settings {
 		);
 
 		add_settings_field(
+			'track_logged_in_users',
+			__( 'Track logged-in users', 'search-analytics-insights' ),
+			array( $this, 'render_track_logged_in_users_field' ),
+			self::PAGE_SLUG,
+			self::SECTION_ANALYTICS
+		);
+
+		add_settings_field(
+			'excluded_roles',
+			__( 'Exclude roles', 'search-analytics-insights' ),
+			array( $this, 'render_excluded_roles_field' ),
+			self::PAGE_SLUG,
+			self::SECTION_ANALYTICS
+		);
+
+		add_settings_field(
+			'exclude_bots',
+			__( 'Exclude bots', 'search-analytics-insights' ),
+			array( $this, 'render_exclude_bots_field' ),
+			self::PAGE_SLUG,
+			self::SECTION_ANALYTICS
+		);
+
+		add_settings_field(
+			'exclude_url_email_terms',
+			__( 'Exclude links and emails', 'search-analytics-insights' ),
+			array( $this, 'render_exclude_url_email_terms_field' ),
+			self::PAGE_SLUG,
+			self::SECTION_ANALYTICS
+		);
+
+		add_settings_field(
+			'blocked_terms',
+			__( 'Blocked terms', 'search-analytics-insights' ),
+			array( $this, 'render_blocked_terms_field' ),
+			self::PAGE_SLUG,
+			self::SECTION_ANALYTICS,
+			array( 'label_for' => $this->field_id( 'analytics', 'blocked_terms' ) )
+		);
+
+		add_settings_field(
 			'search_retention_period',
 			__( 'Search retention period', 'search-analytics-insights' ),
 			array( $this, 'render_search_retention_period_field' ),
 			self::PAGE_SLUG,
-			self::SECTION_ANALYTICS
+			self::SECTION_ANALYTICS,
+			array( 'label_for' => $this->field_id( 'analytics', 'search_retention_period' ) )
+		);
+
+		add_settings_section(
+			self::SECTION_PUBLIC_LISTS,
+			__( 'Popular & Trending Lists', 'search-analytics-insights' ),
+			array( $this, 'render_public_lists_section_description' ),
+			self::PAGE_SLUG
+		);
+
+		add_settings_field(
+			'public_min_count',
+			__( 'Minimum searches', 'search-analytics-insights' ),
+			array( $this, 'render_public_min_count_field' ),
+			self::PAGE_SLUG,
+			self::SECTION_PUBLIC_LISTS,
+			array( 'label_for' => $this->field_id( 'public_lists', 'min_count' ) )
+		);
+
+		add_settings_field(
+			'public_mode',
+			__( 'Terms to show', 'search-analytics-insights' ),
+			array( $this, 'render_public_mode_field' ),
+			self::PAGE_SLUG,
+			self::SECTION_PUBLIC_LISTS
+		);
+
+		add_settings_field(
+			'public_approved_terms',
+			__( 'Approved terms', 'search-analytics-insights' ),
+			array( $this, 'render_public_approved_terms_field' ),
+			self::PAGE_SLUG,
+			self::SECTION_PUBLIC_LISTS,
+			array( 'label_for' => $this->field_id( 'public_lists', 'approved_terms' ) )
 		);
 
 		add_settings_section(
@@ -293,7 +416,16 @@ final class Settings {
 	 * @return void
 	 */
 	public function render_analytics_section_description(): void {
-		echo '<p>' . esc_html__( 'Define which searches should be tracked and how long they are retained.', 'search-analytics-insights' ) . '</p>';
+		echo '<p>' . esc_html__( 'Choose which searches are recorded, what is stored about the visitor, and how long records are kept.', 'search-analytics-insights' ) . '</p>';
+	}
+
+	/**
+	 * Render the public lists section description.
+	 *
+	 * @return void
+	 */
+	public function render_public_lists_section_description(): void {
+		echo '<p>' . esc_html__( 'Control what the [searchlens_popular] and [searchlens_trending] shortcodes show to visitors. Only searches that returned results are listed. Blocked terms, and terms that look like links or email addresses, are never shown.', 'search-analytics-insights' ) . '</p>';
 	}
 
 	/**
@@ -493,6 +625,169 @@ final class Settings {
 	}
 
 	/**
+	 * Render the tracking mode choice.
+	 *
+	 * @return void
+	 */
+	public function render_tracking_mode_field(): void {
+		$current = $this->get_tracking_mode();
+		$modes   = array(
+			Constants::TRACKING_MODE_COOKIE_FREE => array(
+				__( 'Cookie-free (recommended)', 'search-analytics-insights' ),
+				__( 'Record searches without storing anything in the visitor\'s browser. Searches from the same visit are not linked.', 'search-analytics-insights' ),
+			),
+			Constants::TRACKING_MODE_STANDARD    => array(
+				__( 'Standard', 'search-analytics-insights' ),
+				__( 'Also set a first-party session cookie (vplens_session) that links searches from the same visit. When a consent plugin that supports the WP Consent API is active, the cookie is set only after the visitor allows statistics.', 'search-analytics-insights' ),
+			),
+			Constants::TRACKING_MODE_OFF         => array(
+				__( 'Off', 'search-analytics-insights' ),
+				__( 'Do not record any searches. Live search keeps working.', 'search-analytics-insights' ),
+			),
+		);
+		?>
+		<fieldset class="vplens-choice-list">
+			<legend class="screen-reader-text"><?php esc_html_e( 'Tracking mode', 'search-analytics-insights' ); ?></legend>
+			<?php foreach ( $modes as $mode => $labels ) : ?>
+				<?php $id = $this->field_id( 'analytics', 'tracking_mode-' . $mode ); ?>
+				<label class="vplens-choice" for="<?php echo esc_attr( $id ); ?>">
+					<input id="<?php echo esc_attr( $id ); ?>" type="radio" name="<?php echo esc_attr( $this->field_name( 'analytics', 'tracking_mode' ) ); ?>" value="<?php echo esc_attr( $mode ); ?>" <?php checked( $current, $mode ); ?> />
+					<span class="vplens-choice-text">
+						<strong><?php echo esc_html( $labels[0] ); ?></strong>
+						<span class="description"><?php echo esc_html( $labels[1] ); ?></span>
+					</span>
+				</label>
+			<?php endforeach; ?>
+		</fieldset>
+		<?php
+	}
+
+	/**
+	 * Render the excluded roles checkboxes.
+	 *
+	 * @return void
+	 */
+	public function render_excluded_roles_field(): void {
+		$settings = $this->get_analytics_settings();
+		$selected = $settings['excluded_roles'];
+		?>
+		<fieldset class="vplens-post-types-fieldset">
+			<legend class="screen-reader-text"><?php esc_html_e( 'Exclude roles', 'search-analytics-insights' ); ?></legend>
+			<?php foreach ( wp_roles()->get_names() as $role => $name ) : ?>
+				<?php $id = $this->field_id( 'analytics', 'excluded_roles-' . $role ); ?>
+				<label class="vplens-post-type-option" for="<?php echo esc_attr( $id ); ?>">
+					<input id="<?php echo esc_attr( $id ); ?>" type="checkbox" name="<?php echo esc_attr( $this->field_name( 'analytics', 'excluded_roles' ) ); ?>[]" value="<?php echo esc_attr( $role ); ?>" <?php checked( in_array( $role, $selected, true ) ); ?> />
+					<span><?php echo esc_html( translate_user_role( $name ) ); ?></span>
+				</label>
+			<?php endforeach; ?>
+		</fieldset>
+		<p class="description"><?php esc_html_e( 'Searches by signed-in users with a selected role are never recorded, for example your own team.', 'search-analytics-insights' ); ?></p>
+		<?php
+	}
+
+	/**
+	 * Render the bot exclusion toggle.
+	 *
+	 * @return void
+	 */
+	public function render_exclude_bots_field(): void {
+		$settings = $this->get_analytics_settings();
+		$this->render_checkbox_field(
+			$this->field_id( 'analytics', 'exclude_bots' ),
+			$this->field_name( 'analytics', 'exclude_bots' ),
+			! empty( $settings['exclude_bots'] ),
+			__( 'Do not record searches from known crawlers, monitoring services and scripts.', 'search-analytics-insights' )
+		);
+	}
+
+	/**
+	 * Render the URL and email exclusion toggle.
+	 *
+	 * @return void
+	 */
+	public function render_exclude_url_email_terms_field(): void {
+		$settings = $this->get_analytics_settings();
+		$this->render_checkbox_field(
+			$this->field_id( 'analytics', 'exclude_url_email_terms' ),
+			$this->field_name( 'analytics', 'exclude_url_email_terms' ),
+			! empty( $settings['exclude_url_email_terms'] ),
+			__( 'Do not record searches that look like a web address or an email address. These are rarely useful and may be personal data.', 'search-analytics-insights' )
+		);
+	}
+
+	/**
+	 * Render the blocked terms list.
+	 *
+	 * @return void
+	 */
+	public function render_blocked_terms_field(): void {
+		$settings = $this->get_analytics_settings();
+		$this->render_textarea_field(
+			$this->field_id( 'analytics', 'blocked_terms' ),
+			$this->field_name( 'analytics', 'blocked_terms' ),
+			implode( "\n", $settings['blocked_terms'] ),
+			__( 'One term per line. Matching searches are not recorded and never appear in public lists. Use * as a wildcard: "*casino*" blocks any search containing "casino". Matching ignores case.', 'search-analytics-insights' )
+		);
+	}
+
+	/**
+	 * Render the public list minimum count field.
+	 *
+	 * @return void
+	 */
+	public function render_public_min_count_field(): void {
+		$settings = $this->get_public_lists_settings();
+		$this->render_number_field(
+			$this->field_id( 'public_lists', 'min_count' ),
+			$this->field_name( 'public_lists', 'min_count' ),
+			(int) $settings['min_count'],
+			1,
+			1000,
+			__( 'A term must have been searched at least this many times to be listed. This keeps one-off searches out of public view.', 'search-analytics-insights' )
+		);
+	}
+
+	/**
+	 * Render the public list mode choice.
+	 *
+	 * @return void
+	 */
+	public function render_public_mode_field(): void {
+		$settings = $this->get_public_lists_settings();
+		$choices  = array(
+			'auto'     => __( 'The most searched terms', 'search-analytics-insights' ),
+			'approved' => __( 'Only terms in the approved list below', 'search-analytics-insights' ),
+		);
+		?>
+		<fieldset class="vplens-choice-list">
+			<legend class="screen-reader-text"><?php esc_html_e( 'Terms to show', 'search-analytics-insights' ); ?></legend>
+			<?php foreach ( $choices as $mode => $label ) : ?>
+				<?php $id = $this->field_id( 'public_lists', 'mode-' . $mode ); ?>
+				<label class="vplens-choice" for="<?php echo esc_attr( $id ); ?>">
+					<input id="<?php echo esc_attr( $id ); ?>" type="radio" name="<?php echo esc_attr( $this->field_name( 'public_lists', 'mode' ) ); ?>" value="<?php echo esc_attr( $mode ); ?>" <?php checked( $settings['mode'], $mode ); ?> />
+					<span class="vplens-choice-text"><?php echo esc_html( $label ); ?></span>
+				</label>
+			<?php endforeach; ?>
+		</fieldset>
+		<?php
+	}
+
+	/**
+	 * Render the approved public terms list.
+	 *
+	 * @return void
+	 */
+	public function render_public_approved_terms_field(): void {
+		$settings = $this->get_public_lists_settings();
+		$this->render_textarea_field(
+			$this->field_id( 'public_lists', 'approved_terms' ),
+			$this->field_name( 'public_lists', 'approved_terms' ),
+			implode( "\n", $settings['approved_terms'] ),
+			__( 'One term per line. Used when "Only terms in the approved list" is selected; the terms still need enough searches to be listed.', 'search-analytics-insights' )
+		);
+	}
+
+	/**
 	 * Render the logged-in tracking toggle.
 	 *
 	 * @return void
@@ -548,7 +843,174 @@ final class Settings {
 		$stored = get_option( Constants::OPTION_SETTINGS, array() );
 		$stored = is_array( $stored ) ? $stored : array();
 
-		return $this->sanitize_settings( array_replace_recursive( $this->get_default_settings(), $stored ) );
+		// The post type count is part of the key because the searchable types
+		// are validated against registered types, which can change during init.
+		$key = array( $stored, count( get_post_types() ) );
+
+		if ( null !== self::$cache['value'] && self::$cache['key'] === $key ) {
+			return self::$cache['value'];
+		}
+
+		$value = $this->normalize_settings( $stored );
+
+		self::$cache = array(
+			'key'   => $key,
+			'value' => $value,
+		);
+
+		return $value;
+	}
+
+	/**
+	 * Clear the per-request settings cache.
+	 *
+	 * @return void
+	 */
+	public static function flush_cache(): void {
+		self::$cache = array(
+			'key'   => null,
+			'value' => null,
+		);
+	}
+
+	/**
+	 * Get the setting sections that the Settings screen submits.
+	 *
+	 * WooCommerce fields are disabled, and so not submitted, when WooCommerce
+	 * is not active; that section is then left as stored.
+	 *
+	 * @return array<int, string>
+	 */
+	public function get_settings_page_sections(): array {
+		$sections = array( 'search_form', 'ajax_search', 'search_results', 'search_sources', 'analytics', 'public_lists' );
+
+		if ( $this->is_woocommerce_active() ) {
+			$sections[] = 'woocommerce';
+		}
+
+		return $sections;
+	}
+
+	/**
+	 * Fill in defaults for missing keys and sanitize every section.
+	 *
+	 * Defaults are merged one level deep (per group for design), so a stored
+	 * list replaces the default list instead of being merged into it.
+	 *
+	 * @param array<string, mixed> $settings Raw settings.
+	 *
+	 * @return array<string, array<string, mixed>>
+	 */
+	private function normalize_settings( array $settings ): array {
+		$defaults = $this->get_default_settings();
+		$result   = array();
+
+		foreach ( self::SECTIONS as $section ) {
+			$value = isset( $settings[ $section ] ) && is_array( $settings[ $section ] ) ? $settings[ $section ] : array();
+
+			if ( 'design' === $section ) {
+				foreach ( $defaults['design'] as $group => $group_defaults ) {
+					$group_value                  = isset( $value[ $group ] ) && is_array( $value[ $group ] ) ? $value[ $group ] : array();
+					$defaults['design'][ $group ] = array_merge( $group_defaults, $group_value );
+				}
+
+				$result['design'] = $this->sanitize_design_settings( $defaults['design'] );
+				continue;
+			}
+
+			$result[ $section ] = $this->sanitize_section( $section, array_merge( $defaults[ $section ], $value ) );
+		}
+
+		return $result;
+	}
+
+	/**
+	 * Sanitize one non-design section.
+	 *
+	 * @param string               $section Section key.
+	 * @param array<string, mixed> $value   Section value with defaults applied.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function sanitize_section( string $section, array $value ): array {
+		switch ( $section ) {
+			case 'search_form':
+				return $this->sanitize_search_form_settings( $value );
+			case 'ajax_search':
+				return $this->sanitize_ajax_search_settings_section( $value );
+			case 'search_results':
+				return $this->sanitize_search_results_settings( $value );
+			case 'search_sources':
+				return $this->sanitize_search_sources_settings( $value );
+			case 'analytics':
+				return $this->sanitize_analytics_settings( $value );
+			case 'public_lists':
+				return $this->sanitize_public_lists_settings( $value );
+			case 'woocommerce':
+				return $this->sanitize_woocommerce_settings( $value );
+		}
+
+		return array();
+	}
+
+	/**
+	 * Treat a missing checkbox or multi-checkbox in a submitted section as cleared.
+	 *
+	 * @param string               $section Section key.
+	 * @param array<string, mixed> $value   Submitted section value.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function fill_unsent_fields( string $section, array $value ): array {
+		foreach ( self::BOOLEAN_KEYS[ $section ] ?? array() as $key ) {
+			if ( false !== strpos( $key, '.' ) ) {
+				list( $group, $group_key ) = explode( '.', $key, 2 );
+
+				if ( ! isset( $value[ $group ] ) || ! is_array( $value[ $group ] ) ) {
+					$value[ $group ] = array();
+				}
+
+				if ( ! array_key_exists( $group_key, $value[ $group ] ) ) {
+					$value[ $group ][ $group_key ] = false;
+				}
+
+				continue;
+			}
+
+			if ( ! array_key_exists( $key, $value ) ) {
+				$value[ $key ] = false;
+			}
+		}
+
+		foreach ( self::LIST_KEYS[ $section ] ?? array() as $key ) {
+			if ( ! array_key_exists( $key, $value ) ) {
+				$value[ $key ] = array();
+			}
+		}
+
+		return $value;
+	}
+
+	/**
+	 * Merge a partial section update into the stored section.
+	 *
+	 * @param string               $section Section key.
+	 * @param array<string, mixed> $stored  Stored section.
+	 * @param array<string, mixed> $changes New values.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function merge_section( string $section, array $stored, array $changes ): array {
+		if ( 'design' !== $section ) {
+			return array_merge( $stored, $changes );
+		}
+
+		foreach ( $changes as $group => $group_changes ) {
+			$stored_group     = isset( $stored[ $group ] ) && is_array( $stored[ $group ] ) ? $stored[ $group ] : array();
+			$stored[ $group ] = is_array( $group_changes ) ? array_merge( $stored_group, $group_changes ) : $stored_group;
+		}
+
+		return $stored;
 	}
 
 	/**
@@ -749,12 +1211,34 @@ final class Settings {
 	/**
 	 * Get the analytics settings.
 	 *
-	 * @return array{track_logged_in_users: bool, track_guests: bool, search_retention_period: int}
+	 * @return array{track_logged_in_users: bool, track_guests: bool, search_retention_period: int, tracking_mode: string, excluded_roles: array<int, string>, exclude_bots: bool, exclude_url_email_terms: bool, blocked_terms: array<int, string>}
 	 */
 	public function get_analytics_settings(): array {
 		$settings = $this->get_settings();
 
 		return $settings['analytics'];
+	}
+
+	/**
+	 * Get the tracking mode: off, cookie_free or standard.
+	 *
+	 * @return string
+	 */
+	public function get_tracking_mode(): string {
+		$settings = $this->get_analytics_settings();
+
+		return (string) $settings['tracking_mode'];
+	}
+
+	/**
+	 * Get the public popular and trending list settings.
+	 *
+	 * @return array{min_count: int, mode: string, approved_terms: array<int, string>}
+	 */
+	public function get_public_lists_settings(): array {
+		$settings = $this->get_settings();
+
+		return $settings['public_lists'];
 	}
 
 	/**
@@ -769,24 +1253,48 @@ final class Settings {
 	}
 
 	/**
-	 * Sanitize the consolidated settings array.
+	 * Sanitize the consolidated settings array before it is saved.
+	 *
+	 * Each settings screen sends `_sections`, the sections its form contains.
+	 * Those sections are replaced by what was submitted; a checkbox that is not
+	 * sent is off. Every other section keeps its stored value, so saving one
+	 * screen never resets another. Without `_sections` (a call from code),
+	 * the given keys are merged into the stored sections.
 	 *
 	 * @param mixed $value Raw option value.
 	 *
 	 * @return array<string, array<string, mixed>>
 	 */
 	public function sanitize_settings( $value ): array {
-		$value = is_array( $value ) ? $value : array();
+		$value  = is_array( $value ) ? $value : array();
+		$stored = get_option( Constants::OPTION_SETTINGS, array() );
+		$stored = is_array( $stored ) ? $stored : array();
 
-		return array(
-			'search_form'    => $this->sanitize_search_form_settings( $value['search_form'] ?? array() ),
-			'ajax_search'    => $this->sanitize_ajax_search_settings_section( $value['ajax_search'] ?? array() ),
-			'search_results' => $this->sanitize_search_results_settings( $value['search_results'] ?? array() ),
-			'search_sources' => $this->sanitize_search_sources_settings( $value['search_sources'] ?? array() ),
-			'analytics'      => $this->sanitize_analytics_settings( $value['analytics'] ?? array() ),
-			'woocommerce'    => $this->sanitize_woocommerce_settings( $value['woocommerce'] ?? array() ),
-			'design'         => $this->sanitize_design_settings( $value['design'] ?? array() ),
-		);
+		$submitted = null;
+
+		if ( array_key_exists( '_sections', $value ) ) {
+			$requested = is_array( $value['_sections'] ) ? $value['_sections'] : explode( ',', (string) $value['_sections'] );
+			$submitted = array_values( array_intersect( self::SECTIONS, array_map( 'sanitize_key', $requested ) ) );
+			unset( $value['_sections'] );
+		}
+
+		$merged = array();
+
+		foreach ( self::SECTIONS as $section ) {
+			$old = isset( $stored[ $section ] ) && is_array( $stored[ $section ] ) ? $stored[ $section ] : array();
+			$new = isset( $value[ $section ] ) && is_array( $value[ $section ] ) ? $value[ $section ] : null;
+
+			if ( null !== $submitted ) {
+				$merged[ $section ] = in_array( $section, $submitted, true ) ? $this->fill_unsent_fields( $section, $new ?? array() ) : $old;
+				continue;
+			}
+
+			$merged[ $section ] = null === $new ? $old : $this->merge_section( $section, $old, $new );
+		}
+
+		self::flush_cache();
+
+		return $this->normalize_settings( $merged );
 	}
 
 	/**
@@ -904,6 +1412,16 @@ final class Settings {
 				'track_logged_in_users'   => false,
 				'track_guests'            => true,
 				'search_retention_period' => self::DEFAULT_SEARCH_RETENTION_PERIOD,
+				'tracking_mode'           => Constants::TRACKING_MODE_COOKIE_FREE,
+				'excluded_roles'          => array(),
+				'exclude_bots'            => true,
+				'exclude_url_email_terms' => true,
+				'blocked_terms'           => array(),
+			),
+			'public_lists'   => array(
+				'min_count'      => self::DEFAULT_PUBLIC_MIN_COUNT,
+				'mode'           => 'auto',
+				'approved_terms' => array(),
 			),
 			'woocommerce'    => array(
 				'enabled'             => true,
@@ -914,9 +1432,7 @@ final class Settings {
 				'show_sale_badge'     => true,
 				'show_featured_badge' => true,
 				'show_view_all'       => true,
-				'view_all_label'      => 'See all results',
 				'show_loader'         => true,
-				'focus_overlay'       => true,
 			),
 			'design'         => $this->get_default_design_settings(),
 		);
@@ -955,10 +1471,6 @@ final class Settings {
 		$maximum_results    = max( 1, min( 20, $maximum_results ) );
 		$minimum_characters = max( 1, min( 10, $minimum_characters ) );
 		$debounce_time      = max( 50, min( 2000, $debounce_time ) );
-
-		if ( $minimum_characters > $maximum_results ) {
-			$minimum_characters = $maximum_results;
-		}
 
 		return array(
 			'enabled'            => ! empty( $value['enabled'] ),
@@ -1033,16 +1545,54 @@ final class Settings {
 	 *
 	 * @param mixed $value Raw section value.
 	 *
-	 * @return array{track_logged_in_users: bool, track_guests: bool, search_retention_period: int}
+	 * @return array<string, mixed>
 	 */
 	private function sanitize_analytics_settings( $value ): array {
 		$value                   = is_array( $value ) ? $value : array();
 		$search_retention_period = isset( $value['search_retention_period'] ) ? absint( $value['search_retention_period'] ) : self::DEFAULT_SEARCH_RETENTION_PERIOD;
+		$modes                   = array( Constants::TRACKING_MODE_OFF, Constants::TRACKING_MODE_COOKIE_FREE, Constants::TRACKING_MODE_STANDARD );
+		$mode                    = isset( $value['tracking_mode'] ) ? sanitize_key( (string) $value['tracking_mode'] ) : '';
+		$roles                   = array_keys( wp_roles()->get_names() );
+		$excluded_roles          = array();
+
+		if ( isset( $value['excluded_roles'] ) && is_array( $value['excluded_roles'] ) ) {
+			foreach ( $value['excluded_roles'] as $role ) {
+				$role = sanitize_key( (string) $role );
+
+				if ( in_array( $role, $roles, true ) ) {
+					$excluded_roles[] = $role;
+				}
+			}
+		}
 
 		return array(
 			'track_logged_in_users'   => ! empty( $value['track_logged_in_users'] ),
 			'track_guests'            => ! empty( $value['track_guests'] ),
 			'search_retention_period' => max( 1, min( 3650, $search_retention_period ) ),
+			'tracking_mode'           => in_array( $mode, $modes, true ) ? $mode : Constants::TRACKING_MODE_COOKIE_FREE,
+			'excluded_roles'          => array_values( array_unique( $excluded_roles ) ),
+			'exclude_bots'            => ! empty( $value['exclude_bots'] ),
+			'exclude_url_email_terms' => ! empty( $value['exclude_url_email_terms'] ),
+			'blocked_terms'           => TermFilter::parse_list( $value['blocked_terms'] ?? array() ),
+		);
+	}
+
+	/**
+	 * Sanitize the public popular and trending list settings.
+	 *
+	 * @param mixed $value Raw section value.
+	 *
+	 * @return array{min_count: int, mode: string, approved_terms: array<int, string>}
+	 */
+	private function sanitize_public_lists_settings( $value ): array {
+		$value     = is_array( $value ) ? $value : array();
+		$min_count = isset( $value['min_count'] ) ? (int) $value['min_count'] : self::DEFAULT_PUBLIC_MIN_COUNT;
+		$mode      = isset( $value['mode'] ) ? sanitize_key( (string) $value['mode'] ) : 'auto';
+
+		return array(
+			'min_count'      => max( 1, min( 1000, $min_count ) ),
+			'mode'           => in_array( $mode, array( 'auto', 'approved' ), true ) ? $mode : 'auto',
+			'approved_terms' => TermFilter::parse_list( $value['approved_terms'] ?? array() ),
 		);
 	}
 
@@ -1075,7 +1625,7 @@ final class Settings {
 	 */
 	private function render_textarea_field( string $id, string $name, string $value, string $description ): void {
 		?>
-		<textarea id="<?php echo esc_attr( $id ); ?>" class="large-text" name="<?php echo esc_attr( $name ); ?>" rows="3"><?php echo esc_textarea( $value ); ?></textarea>
+		<textarea id="<?php echo esc_attr( $id ); ?>" class="large-text code" name="<?php echo esc_attr( $name ); ?>" rows="5"><?php echo esc_textarea( $value ); ?></textarea>
 		<p class="description"><?php echo esc_html( $description ); ?></p>
 		<?php
 	}
@@ -1119,28 +1669,6 @@ final class Settings {
 	}
 
 	/**
-	 * Render a select field.
-	 *
-	 * @param string                $id Field id.
-	 * @param string                $name Field name.
-	 * @param string                $value Current value.
-	 * @param array<string, string> $choices Allowed choices.
-	 * @param string                $description Field description.
-	 *
-	 * @return void
-	 */
-	private function render_select_field( string $id, string $name, string $value, array $choices, string $description ): void {
-		?>
-		<select id="<?php echo esc_attr( $id ); ?>" name="<?php echo esc_attr( $name ); ?>">
-			<?php foreach ( $choices as $choice_value => $choice_label ) : ?>
-				<option value="<?php echo esc_attr( $choice_value ); ?>" <?php selected( $value, $choice_value ); ?>><?php echo esc_html( $choice_label ); ?></option>
-			<?php endforeach; ?>
-		</select>
-		<p class="description"><?php echo esc_html( $description ); ?></p>
-		<?php
-	}
-
-	/**
 	 * Build a nested field name.
 	 *
 	 * @param string $section Section key.
@@ -1176,39 +1704,14 @@ final class Settings {
 	}
 
 	/**
-	 * Sanitize a textarea setting.
-	 *
-	 * @param mixed $value Value to sanitize.
-	 *
-	 * @return string
-	 */
-	private function sanitize_textarea_setting( $value ): string {
-		$value = sanitize_textarea_field( (string) $value );
-
-		return '' === $value ? self::DEFAULT_NO_RESULTS_MESSAGE : $value;
-	}
-
-	/**
 	 * Get WooCommerce settings.
 	 *
-	 * @return array
+	 * @return array<string, mixed>
 	 */
 	public function get_woocommerce_settings(): array {
 		$settings = $this->get_settings();
-		$defaults = array(
-			'enabled'             => true,
-			'search_fields'       => array( 'title', 'sku', 'short_desc', 'desc', 'category', 'tag' ),
-			'show_price'          => true,
-			'show_stock'          => true,
-			'show_sku'            => true,
-			'show_sale_badge'     => true,
-			'show_featured_badge' => true,
-			'show_view_all'       => true,
-			'show_loader'         => true,
-			'focus_overlay'       => true,
-		);
 
-		return wp_parse_args( $settings['woocommerce'] ?? array(), $defaults );
+		return $settings['woocommerce'];
 	}
 
 	/**
@@ -1310,14 +1813,14 @@ final class Settings {
 			'show_sale_badge'     => __( 'Show "Sale" badge', 'search-analytics-insights' ),
 			'show_featured_badge' => __( 'Show "Featured" badge', 'search-analytics-insights' ),
 			'show_loader'         => __( 'Show visual loading indicator during AJAX search requests', 'search-analytics-insights' ),
-			'focus_overlay'       => __( 'Show focus overlay (dim page when suggestion dropdown is open)', 'search-analytics-insights' ),
+			'show_view_all'       => __( 'Show "See all results" link at the bottom of the suggestion box', 'search-analytics-insights' ),
 		);
 
 		echo '<fieldset class="vplens-post-types-fieldset">';
 		foreach ( $options as $key => $label ) {
 			$checked = ! empty( $settings[ $key ] );
 			?>
-			<label class="vplens-post-type-option" style="display: block; margin-bottom: 8px;" for="vplens-wc-option-<?php echo esc_attr( $key ); ?>">
+			<label class="vplens-post-type-option vplens-option-row" for="vplens-wc-option-<?php echo esc_attr( $key ); ?>">
 				<input
 					id="vplens-wc-option-<?php echo esc_attr( $key ); ?>"
 					type="checkbox"
@@ -1331,24 +1834,6 @@ final class Settings {
 			<?php
 		}
 		echo '</fieldset>';
-
-		// Render View All option text box
-		$show_view_all = ! empty( $settings['show_view_all'] );
-		?>
-		<div style="margin-top: 15px;">
-			<label class="vplens-post-type-option" for="vplens-wc-option-show_view_all">
-				<input
-					id="vplens-wc-option-show_view_all"
-					type="checkbox"
-					name="<?php echo esc_attr( $this->field_name( 'woocommerce', 'show_view_all' ) ); ?>"
-					value="1"
-					<?php checked( ! $disabled && $show_view_all ); ?>
-					<?php disabled( $disabled ); ?>
-				/>
-				<span><?php esc_html_e( 'Show "See All Results" link at the bottom of suggestion box.', 'search-analytics-insights' ); ?></span>
-			</label>
-		</div>
-		<?php
 	}
 
 	/**
@@ -1356,28 +1841,38 @@ final class Settings {
 	 *
 	 * @param mixed $value Raw section value.
 	 *
-	 * @return array
+	 * @return array<string, mixed>
 	 */
 	private function sanitize_woocommerce_settings( $value ): array {
 		$value = is_array( $value ) ? $value : array();
 
 		$allowed_fields = array( 'title', 'sku', 'short_desc', 'desc', 'category', 'tag', 'attributes' );
 		$search_fields  = array();
+
 		if ( isset( $value['search_fields'] ) && is_array( $value['search_fields'] ) ) {
 			foreach ( $value['search_fields'] as $field ) {
-				$field = sanitize_key( $field );
+				$field = sanitize_key( (string) $field );
+
 				if ( in_array( $field, $allowed_fields, true ) ) {
 					$search_fields[] = $field;
 				}
 			}
 		}
+
 		if ( empty( $search_fields ) ) {
 			$search_fields = array( 'title', 'sku' );
 		}
 
 		return array(
-			'show_loader'   => ! empty( $value['show_loader'] ),
-			'focus_overlay' => ! empty( $value['focus_overlay'] ),
+			'enabled'             => ! empty( $value['enabled'] ),
+			'search_fields'       => array_values( array_unique( $search_fields ) ),
+			'show_price'          => ! empty( $value['show_price'] ),
+			'show_stock'          => ! empty( $value['show_stock'] ),
+			'show_sku'            => ! empty( $value['show_sku'] ),
+			'show_sale_badge'     => ! empty( $value['show_sale_badge'] ),
+			'show_featured_badge' => ! empty( $value['show_featured_badge'] ),
+			'show_view_all'       => ! empty( $value['show_view_all'] ),
+			'show_loader'         => ! empty( $value['show_loader'] ),
 		);
 	}
 
@@ -1388,7 +1883,8 @@ final class Settings {
 	 */
 	public function get_design_settings(): array {
 		$settings = $this->get_settings();
-		return $settings['design'] ?? $this->get_default_design_settings();
+
+		return $settings['design'];
 	}
 
 	/**

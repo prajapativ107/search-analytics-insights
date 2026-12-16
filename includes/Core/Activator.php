@@ -7,7 +7,7 @@
 
 namespace VPLens\Core;
 
-use VPLens\Database\Schema;
+use VPLens\Database\Migrator;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -35,14 +35,11 @@ final class Activator {
 			'load_all_public_post_types' => false,
 			'searchable_post_types'      => array( 'post', 'page' ),
 		),
-		'widget_block'   => array(
-			'open_mode'  => 'dropdown',
-			'show_label' => true,
-		),
 		'analytics'      => array(
 			'track_logged_in_users'   => false,
 			'track_guests'            => true,
 			'search_retention_period' => 30,
+			'tracking_mode'           => Constants::TRACKING_MODE_COOKIE_FREE,
 		),
 	);
 
@@ -52,14 +49,13 @@ final class Activator {
 	 * @return void
 	 */
 	public static function activate(): void {
-		Schema::create_table();
+		// Migrate first: on an upgrade this records that the site ran an earlier
+		// version, before default settings are added. It also creates the tables.
+		Migrator::maybe_migrate();
 
 		if ( false === get_option( Constants::OPTION_SETTINGS, false ) ) {
 			add_option( Constants::OPTION_SETTINGS, self::DEFAULT_SETTINGS );
 		}
-
-		update_option( Constants::OPTION_SCHEMA_VERSION, Constants::VERSION, true );
-		update_option( Constants::OPTION_PLUGIN_VERSION, Constants::VERSION, true );
 
 		if ( ! wp_next_scheduled( 'vplens_cleanup' ) ) {
 			wp_schedule_event( time(), 'daily', 'vplens_cleanup' );
