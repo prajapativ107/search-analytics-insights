@@ -2,6 +2,7 @@
 	'use strict';
 
 	const states = new WeakMap();
+	const VPLens = window.VPLens || {};
 
 	function getState(wrapper) {
 		if (!states.has(wrapper)) {
@@ -10,8 +11,10 @@
 				{
 					timer: null,
 					controller: null,
+					seq: 0,
 					activeIndex: -1,
 					isOpen: false,
+					intent: VPLens.createIntent ? VPLens.createIntent() : null,
 				}
 			);
 		}
@@ -25,7 +28,7 @@
 		return {
 			loading: wrapper.getAttribute('data-loading-text') || i18n.loading || 'Searching...',
 			empty: wrapper.getAttribute('data-empty-text') || i18n.empty || 'No results found.',
-			error: wrapper.getAttribute('data-error-text') || i18n.error || 'Unable to search right now.',
+			error: wrapper.getAttribute('data-error-text') || i18n.error || 'Search is temporarily unavailable.',
 		};
 	}
 
@@ -148,7 +151,7 @@
 		);
 	}
 
-	function renderResults(wrapper, items) {
+	function renderResults(wrapper, items, searchId) {
 		const elements = getSearchElements(wrapper);
 		const showFeaturedImages = '1' === wrapper.getAttribute('data-show-featured-images');
 		const showPostTypeLabel = '1' === wrapper.getAttribute('data-show-post-type-label');
@@ -175,12 +178,16 @@
 				const meta = document.createElement('span');
 
 				li.className = 'vplens-search-result';
-				li.id = 'vplens-search-widget-option-' + index;
+				li.id = (elements.results.id || 'vplens-search-widget-results') + '-option-' + index;
 				li.setAttribute('role', 'option');
 
 				link.className = 'vplens-search-link';
 				link.href = item.url || '#';
 				link.tabIndex = -1;
+
+				if (VPLens.markResultLink) {
+					VPLens.markResultLink(link, item, searchId);
+				}
 
 				if (showFeaturedImages) {
 					const imageWrap = document.createElement('span');
@@ -218,101 +225,92 @@
 		setStatus(wrapper, '', false);
 	}
 
-	function fetchResults(wrapper, term) {
+	function cancelPending(wrapper) {
 		const state = getState(wrapper);
-		const strings = getStrings(wrapper);
-		const ajaxUrl = wrapper.getAttribute('data-ajax-url');
-		const ajaxNonce = wrapper.getAttribute('data-ajax-nonce');
-		const ajaxAction = wrapper.getAttribute('data-ajax-action');
-		const limit = wrapper.getAttribute('data-limit') || '10';
 
-		if (!ajaxUrl || !ajaxNonce || !ajaxAction) {
-			return;
-		}
+		window.clearTimeout(state.timer);
+		state.timer = null;
+		state.seq++;
 
 		if (state.controller) {
 			state.controller.abort();
+			state.controller = null;
+		}
+	}
+
+	function getOptions(wrapper) {
+		return {
+			ajaxUrl: wrapper.getAttribute('data-ajax-url'),
+			nonce: wrapper.getAttribute('data-ajax-nonce'),
+			action: wrapper.getAttribute('data-ajax-action'),
+			clickAction: wrapper.getAttribute('data-click-action'),
+			limit: wrapper.getAttribute('data-limit') || '',
+		};
+	}
+
+	function fetchResults(wrapper, term) {
+		const state = getState(wrapper);
+		const strings = getStrings(wrapper);
+		const options = getOptions(wrapper);
+
+		if (!options.ajaxUrl || !options.action || !VPLens.search) {
+			return;
 		}
 
-		state.controller = new AbortController();
+		cancelPending(wrapper);
+
+		const seq = state.seq;
+		const controller = new AbortController();
+		state.controller = controller;
 		setStatus(wrapper, strings.loading, true);
-		setResultsVisibility(wrapper, true);
 
-		const params = new URLSearchParams();
-		params.append('action', ajaxAction);
-		params.append('nonce', ajaxNonce);
-		params.append('term', term);
-		params.append('limit', limit);
-
-		const pageTitle = window.vplens_data && window.vplens_data.page_title ? window.vplens_data.page_title : document.title;
-		const pageUrl   = window.vplens_data && window.vplens_data.page_url ? window.vplens_data.page_url : window.location.href;
-		const pageType  = window.vplens_data && window.vplens_data.page_type ? window.vplens_data.page_type : (window.VPLens && window.VPLens.getPageType ? window.VPLens.getPageType() : 'Other');
-
-		params.append('page_title', pageTitle);
-		params.append('page_url', pageUrl);
-		params.append('referrer', document.referrer);
-		params.append('page_type', pageType);
-
-		fetch(
-			ajaxUrl,
-			{
-				method: 'POST',
-				credentials: 'same-origin',
-				headers: {
-					'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-				},
-				body: params.toString(),
-				signal: state.controller.signal,
-			}
-		)
-			.then(
-				function (response) {
-					return response.json();
+		VPLens.search(options, term, state.intent ? state.intent.current() : null, controller.signal)
+			.then(function (response) {
+				if (seq !== state.seq) {
+					return;
 				}
-			)
-			.then(
-				function (data) {
-					if (!data || !data.success) {
-						clearResults(wrapper);
-						setStatus(wrapper, data && data.data && data.data.message ? data.data.message : strings.error, false);
-						return;
-					}
 
-					const items = data.data && Array.isArray(data.data.items) ? data.data.items : [];
-					renderResults(wrapper, items);
-				}
-			)
-			.catch(
-				function () {
-					if (state.controller && state.controller.signal.aborted) {
-						return;
-					}
-
+				if (!response.ok) {
 					clearResults(wrapper);
 					setStatus(wrapper, strings.error, false);
+					return;
 				}
-			)
-			.finally(
-				function () {
+
+				renderResults(wrapper, Array.isArray(response.data.items) ? response.data.items : [], response.data.search_id || null);
+			})
+			.catch(function () {
+				if (seq !== state.seq || controller.signal.aborted) {
+					return;
+				}
+
+				clearResults(wrapper);
+				setStatus(wrapper, strings.error, false);
+			})
+			.finally(function () {
+				if (seq === state.seq) {
 					state.controller = null;
 				}
-			);
+			});
 	}
 
 	function handleInput(wrapper, event) {
 		const state = getState(wrapper);
-		const input = event.target;
-		const term = input.value.trim();
+		const term = event.target.value.trim();
 		const minChars = parseInt(wrapper.getAttribute('data-min-chars') || '2', 10);
 		const debounce = parseInt(wrapper.getAttribute('data-debounce') || '300', 10);
 
-		if (state.timer) {
-			window.clearTimeout(state.timer);
-		}
+		cancelPending(wrapper);
 
 		if (term.length < minChars) {
+			if (state.intent) {
+				state.intent.finish();
+			}
 			clearResults(wrapper);
 			return;
+		}
+
+		if (state.intent) {
+			state.intent.forInput();
 		}
 
 		state.timer = window.setTimeout(
@@ -321,6 +319,20 @@
 			},
 			debounce
 		);
+	}
+
+	function followLink(wrapper, link) {
+		const state = getState(wrapper);
+
+		if (VPLens.sendClick) {
+			VPLens.sendClick(getOptions(wrapper), link);
+		}
+
+		if (state.intent) {
+			state.intent.finish();
+		}
+
+		cancelPending(wrapper);
 	}
 
 	function updateActiveItem(wrapper, direction) {
@@ -344,13 +356,15 @@
 
 		items.forEach(
 			function (item, index) {
-				const link = item.querySelector('a');
-				item.classList.toggle('is-active', index === state.activeIndex);
+				const isActive = index === state.activeIndex;
+				item.classList.toggle('is-active', isActive);
+				item.setAttribute('aria-selected', isActive ? 'true' : 'false');
 
-				if (index === state.activeIndex && link) {
-					link.focus({ preventScroll: true });
-					if (elements.input) {
-						elements.input.setAttribute('aria-activedescendant', item.id);
+				if (isActive && elements.input) {
+					elements.input.setAttribute('aria-activedescendant', item.id);
+
+					if (item.scrollIntoView) {
+						item.scrollIntoView({ block: 'nearest' });
 					}
 				}
 			}
@@ -433,8 +447,16 @@
 
 					if (link && link.href) {
 						event.preventDefault();
+						followLink(wrapper, link);
 						window.location.href = link.href;
+						return;
 					}
+
+					if (VPLens.addSearchContext && state.intent) {
+						VPLens.addSearchContext(elements.form, state.intent.current());
+						state.intent.finish();
+					}
+					cancelPending(wrapper);
 				}
 			);
 		}
@@ -455,6 +477,7 @@
 				const link = event.target.closest('.vplens-search-link');
 
 				if (link) {
+					followLink(wrapper, link);
 					closeWidget(wrapper);
 				}
 			}

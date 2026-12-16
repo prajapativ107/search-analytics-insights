@@ -14,12 +14,15 @@ use VPLens\Ajax\SearchTracker as AjaxSearchTracker;
 use VPLens\Admin\Dashboard;
 use VPLens\Admin\Assets;
 use VPLens\Admin\Menu;
+use VPLens\Admin\Notices;
 use VPLens\Admin\Settings;
 use VPLens\Analytics\Service\AnalyticsService;
+use VPLens\Analytics\Service\PublicTermsService;
 use VPLens\Database\Repository\SearchRepository;
-use VPLens\Database\Schema;
+use VPLens\Database\Migrator;
 use VPLens\Helpers\Privacy;
 use VPLens\Tracking\Tracker;
+use VPLens\Tracking\TrackingPolicy;
 use VPLens\Shortcodes\Registrar;
 use VPLens\Shortcodes\AjaxSearchForm;
 use VPLens\Shortcodes\SearchForm;
@@ -65,6 +68,7 @@ final class Plugin {
 	 */
 	private function register_hooks(): void {
 		add_action( 'init', array( $this, 'boot_modules' ), 5 );
+		add_action( 'widgets_init', array( WidgetManager::class, 'register' ) );
 		add_action( 'vplens_cleanup', array( $this, 'run_cleanup' ) );
 		add_action( 'wp_head', array( $this, 'output_design_css_variables' ) );
 		add_action( 'admin_head', array( $this, 'output_design_css_variables' ) );
@@ -97,9 +101,16 @@ final class Plugin {
 		);
 
 		$this->container->set(
+			TrackingPolicy::class,
+			function ( Container $container ): TrackingPolicy {
+				return new TrackingPolicy( $container->get( Settings::class ) );
+			}
+		);
+
+		$this->container->set(
 			Tracker::class,
 			function ( Container $container ): Tracker {
-				return new Tracker( $container->get( SearchRepository::class ) );
+				return new Tracker( $container->get( SearchRepository::class ), $container->get( TrackingPolicy::class ) );
 			}
 		);
 
@@ -130,7 +141,7 @@ final class Plugin {
 		$this->container->set(
 			AjaxSearchTracker::class,
 			function ( Container $container ): AjaxSearchTracker {
-				return new AjaxSearchTracker( $container->get( SearchRepository::class ) );
+				return new AjaxSearchTracker( $container->get( SearchRepository::class ), $container->get( TrackingPolicy::class ) );
 			}
 		);
 
@@ -156,6 +167,13 @@ final class Plugin {
 		);
 
 		$this->container->set(
+			Notices::class,
+			function ( Container $container ): Notices {
+				return new Notices( $container->get( Settings::class ) );
+			}
+		);
+
+		$this->container->set(
 			RestController::class,
 			function ( Container $container ): RestController {
 				return new RestController( $container->get( AnalyticsService::class ) );
@@ -174,8 +192,8 @@ final class Plugin {
 
 		$this->container->set(
 			Privacy::class,
-			static function (): Privacy {
-				return new Privacy();
+			function ( Container $container ): Privacy {
+				return new Privacy( $container->get( SearchRepository::class ), $container->get( Settings::class ) );
 			}
 		);
 
@@ -194,20 +212,23 @@ final class Plugin {
 		);
 
 		$this->container->set(
+			PublicTermsService::class,
+			function ( Container $container ): PublicTermsService {
+				return new PublicTermsService( $container->get( SearchRepository::class ), $container->get( Settings::class ) );
+			}
+		);
+
+		$this->container->set(
 			PopularSearches::class,
 			function ( Container $container ): PopularSearches {
-				return new PopularSearches(
-					$container->get( AnalyticsService::class )
-				);
+				return new PopularSearches( $container->get( PublicTermsService::class ) );
 			}
 		);
 
 		$this->container->set(
 			TrendingSearches::class,
 			function ( Container $container ): TrendingSearches {
-				return new TrendingSearches(
-					$container->get( AnalyticsService::class )
-				);
+				return new TrendingSearches( $container->get( PublicTermsService::class ) );
 			}
 		);
 
@@ -238,6 +259,7 @@ final class Plugin {
 			}
 		);
 
+		$this->container->get( TrackingPolicy::class )->register_hooks();
 		$this->container->get( Tracker::class )->register_hooks();
 		$this->container->get( RestController::class )->register_hooks();
 		$this->container->get( SearchController::class )->register_hooks();
@@ -250,28 +272,26 @@ final class Plugin {
 		if ( is_admin() ) {
 			$this->container->get( Menu::class )->register_hooks();
 			$this->container->get( Assets::class )->register_hooks();
+			$this->container->get( Notices::class )->register_hooks();
 		}
 
 		do_action( 'vplens_container_ready', $this->container );
 	}
 
 	/**
-	 * Upgrade the schema when the plugin version changes.
+	 * Run pending database migrations and record the running plugin version.
 	 *
 	 * @return void
 	 */
 	private function maybe_upgrade_schema(): void {
-		$current_version = (string) get_option( Constants::OPTION_PLUGIN_VERSION, '' );
-
-		if ( Constants::VERSION === $current_version ) {
+		if ( ! Migrator::maybe_migrate() ) {
 			return;
 		}
 
-		Schema::create_table();
-		update_option( Constants::OPTION_SCHEMA_VERSION, Constants::VERSION, true );
-		update_option( Constants::OPTION_PLUGIN_VERSION, Constants::VERSION, true );
+		if ( Constants::VERSION !== get_option( Constants::OPTION_PLUGIN_VERSION, '' ) ) {
+			update_option( Constants::OPTION_PLUGIN_VERSION, Constants::VERSION, true );
+		}
 	}
-
 
 	/**
 	 * Run the retention cleanup scheduled cron job.

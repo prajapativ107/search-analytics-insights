@@ -61,8 +61,8 @@ final class Registrar {
 	public function register_shortcodes(): void {
 		add_shortcode( 'searchlens_form', array( $this, 'render_search_form' ) );
 		add_shortcode( 'searchlens_ajax_form', array( $this, 'render_ajax_search_form' ) );
-		add_shortcode( 'searchlens_popular', array( $this->popular_searches, 'render' ) );
-		add_shortcode( 'searchlens_trending', array( $this->trending_searches, 'render' ) );
+		add_shortcode( 'searchlens_popular', array( $this, 'render_popular_searches' ) );
+		add_shortcode( 'searchlens_trending', array( $this, 'render_trending_searches' ) );
 	}
 
 	/**
@@ -71,26 +71,62 @@ final class Registrar {
 	 * Depending on plugin settings, this will render either the live AJAX form
 	 * or the standard native WordPress search form.
 	 *
-	 * @param array<string, mixed> $attributes Shortcode attributes.
+	 * @param array<string, mixed>|string $attributes Shortcode attributes.
 	 *
 	 * @return string
 	 */
-	public function render_search_form( array $attributes = array() ): string {
+	public function render_search_form( $attributes = array() ): string {
 		if ( $this->settings->is_ajax_search_enabled() ) {
-			return $this->ajax_search_form->render( $attributes );
+			return $this->ajax_search_form->render( self::attributes( $attributes ) );
 		}
 
-		return $this->search_form->render( $attributes );
+		return $this->search_form->render( self::attributes( $attributes ) );
 	}
 
 	/**
 	 * Render the live AJAX search form shortcode directly.
 	 *
-	 * @param array<string, mixed> $attributes Shortcode attributes.
+	 * @param array<string, mixed>|string $attributes Shortcode attributes.
 	 *
 	 * @return string
 	 */
-	public function render_ajax_search_form( array $attributes = array() ): string {
-		return $this->ajax_search_form->render( $attributes );
+	public function render_ajax_search_form( $attributes = array() ): string {
+		return $this->ajax_search_form->render( self::attributes( $attributes ) );
+	}
+
+	/**
+	 * Render the popular searches shortcode.
+	 *
+	 * @param array<string, mixed>|string $attributes Shortcode attributes.
+	 *
+	 * @return string
+	 */
+	public function render_popular_searches( $attributes = array() ): string {
+		return $this->popular_searches->render( self::attributes( $attributes ) );
+	}
+
+	/**
+	 * Render the trending searches shortcode.
+	 *
+	 * @param array<string, mixed>|string $attributes Shortcode attributes.
+	 *
+	 * @return string
+	 */
+	public function render_trending_searches( $attributes = array() ): string {
+		return $this->trending_searches->render( self::attributes( $attributes ) );
+	}
+
+	/**
+	 * Shortcode attributes as an array.
+	 *
+	 * Before WordPress 6.5, a shortcode used without attributes is passed
+	 * an empty string instead of an array.
+	 *
+	 * @param mixed $attributes Attributes as WordPress passed them.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private static function attributes( $attributes ): array {
+		return is_array( $attributes ) ? $attributes : array();
 	}
 }

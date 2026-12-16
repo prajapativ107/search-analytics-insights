@@ -20,7 +20,11 @@ final class Uninstaller {
 	 */
 	public static function uninstall(): void {
 		self::delete_options();
+		self::delete_transients();
 		self::delete_tables();
+
+		wp_clear_scheduled_hook( 'vplens_cleanup' );
+		wp_clear_scheduled_hook( 'search_analytics_insights_cleanup' );
 	}
 
 	/**
@@ -29,11 +33,41 @@ final class Uninstaller {
 	 * @return void
 	 */
 	private static function delete_options(): void {
-		delete_option( Constants::OPTION_SCHEMA_VERSION );
-		delete_option( Constants::OPTION_PLUGIN_VERSION );
-		delete_option( Constants::OPTION_SETTINGS );
-		delete_option( Constants::OPTION_SEARCHABLE_POST_TYPES );
-		delete_option( Constants::OPTION_AJAX_SEARCH_SETTINGS );
+		$options = array(
+			Constants::OPTION_SCHEMA_VERSION,
+			Constants::OPTION_PLUGIN_VERSION,
+			Constants::OPTION_DB_VERSION,
+			Constants::OPTION_DATA_VERSION,
+			Constants::OPTION_MIGRATION_LOCK,
+			Constants::OPTION_NOTICES,
+			Constants::OPTION_SETTINGS,
+			Constants::OPTION_SEARCHABLE_POST_TYPES,
+			Constants::OPTION_AJAX_SEARCH_SETTINGS,
+			// Settings of the classic widget's instances, saved by WordPress.
+			'widget_' . Constants::WIDGET_ID_BASE,
+		);
+
+		foreach ( $options as $option ) {
+			delete_option( $option );
+		}
+	}
+
+	/**
+	 * Delete the plugin's transients, including cached public search lists.
+	 *
+	 * @return void
+	 */
+	private static function delete_transients(): void {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$wpdb->query(
+			$wpdb->prepare(
+				"DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s",
+				$wpdb->esc_like( '_transient_vplens_' ) . '%',
+				$wpdb->esc_like( '_transient_timeout_vplens_' ) . '%'
+			)
+		);
 	}
 
 	/**
@@ -44,12 +78,13 @@ final class Uninstaller {
 	private static function delete_tables(): void {
 		global $wpdb;
 
-		$table = Constants::table_name();
-		if ( ! preg_match( '/^[a-zA-Z0-9_]+$/', $table ) ) {
-			return;
-		}
+		foreach ( array( Constants::table_clicks_name(), Constants::table_name() ) as $table ) {
+			if ( ! preg_match( '/^[a-zA-Z0-9_]+$/', $table ) ) {
+				continue;
+			}
 
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange
-		$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', $table ) );
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange
+			$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', $table ) );
+		}
 	}
 }

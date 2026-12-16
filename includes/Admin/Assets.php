@@ -48,7 +48,7 @@ final class Assets {
 		wp_enqueue_script(
 			'vplens-admin',
 			VPLENS_URL . 'assets/js/admin.js',
-			array( 'wp-element' ),
+			array(),
 			Constants::VERSION,
 			true
 		);
@@ -96,11 +96,14 @@ final class Assets {
 			'vplens-admin',
 			'vplensAdminI18n',
 			array(
-				'copied'       => __( 'Copied', 'search-analytics-insights' ),
-				'details'      => __( 'Details', 'search-analytics-insights' ),
-				'hide'         => __( 'Hide', 'search-analytics-insights' ),
-				'show_filters' => __( 'Show Filters', 'search-analytics-insights' ),
-				'hide_filters' => __( 'Hide Filters', 'search-analytics-insights' ),
+				'copied'         => __( 'Copied', 'search-analytics-insights' ),
+				'details'        => __( 'Details', 'search-analytics-insights' ),
+				'hide'           => __( 'Hide', 'search-analytics-insights' ),
+				'show_filters'   => __( 'Show Filters', 'search-analytics-insights' ),
+				'hide_filters'   => __( 'Hide Filters', 'search-analytics-insights' ),
+				'chart_searches' => __( 'Searches', 'search-analytics-insights' ),
+				'chart_found'    => __( 'Found results', 'search-analytics-insights' ),
+				'chart_zero'     => __( 'No results', 'search-analytics-insights' ),
 			)
 		);
 	}

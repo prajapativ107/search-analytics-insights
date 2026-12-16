@@ -14,14 +14,6 @@
 		"showLabel": {
 			"type": "boolean",
 			"default": true
-		},
-		"enableAjaxSearch": {
-			"type": "boolean",
-			"default": true
-		},
-		"showFeaturedImages": {
-			"type": "boolean",
-			"default": true
 		}
 	},
 	"supports": {

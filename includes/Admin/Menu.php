@@ -160,7 +160,7 @@ final class Menu {
 
 		// Set headers for download.
 		header( 'Content-Type: text/csv; charset=utf-8' );
-		header( 'Content-Disposition: attachment; filename=vplens-export-' . gmdate( 'Y-m-d' ) . '.csv' );
+		header( 'Content-Disposition: attachment; filename=vplens-export-' . wp_date( 'Y-m-d' ) . '.csv' );
 		header( 'Pragma: no-cache' );
 		header( 'Expires: 0' );
 
@@ -177,7 +177,7 @@ final class Menu {
 		$headers = array(
 			__( 'ID', 'search-analytics-insights' ),
 			__( 'Search Term', 'search-analytics-insights' ),
-			__( 'Searched At', 'search-analytics-insights' ),
+			__( 'Searched At (UTC)', 'search-analytics-insights' ),
 			__( 'Source', 'search-analytics-insights' ),
 			__( 'Matched Post Types', 'search-analytics-insights' ),
 			__( 'Result Count', 'search-analytics-insights' ),
@@ -186,9 +186,12 @@ final class Menu {
 			__( 'Page URL', 'search-analytics-insights' ),
 			__( 'Referrer', 'search-analytics-insights' ),
 			__( 'Page Type', 'search-analytics-insights' ),
+			__( 'Searched At (Site Time)', 'search-analytics-insights' ),
 		);
 
-		fputcsv( $output, array_map( array( $this, 'escape_csv_value' ), $headers ) );
+		// The separator, enclosure and escape are passed explicitly: PHP 8.4 deprecates
+		// relying on the default escape character.
+		fputcsv( $output, array_map( array( $this, 'escape_csv_value' ), $headers ), ',', '"', '\\' );
 
 		// Batch fetch search logs.
 		$table       = Constants::table_name();
@@ -228,9 +231,10 @@ final class Menu {
 					$row['page_url'],
 					$row['referrer'],
 					$row['page_type'],
+					DateRange::format_utc( (string) $row['searched_at'], 'Y-m-d H:i:s' ),
 				);
 
-				fputcsv( $output, array_map( array( $this, 'escape_csv_value' ), $csv_row ) );
+				fputcsv( $output, array_map( array( $this, 'escape_csv_value' ), $csv_row ), ',', '"', '\\' );
 			}
 
 			$offset += $limit;

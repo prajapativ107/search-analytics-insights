@@ -9,6 +9,7 @@ namespace VPLens\Tracking;
 
 use VPLens\Core\Constants;
 use VPLens\Database\Repository\SearchRepository;
+use VPLens\Helpers\PageHelper;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -16,19 +17,18 @@ defined( 'ABSPATH' ) || exit;
  * Captures WordPress search requests and stores analytics events.
  */
 final class Tracker {
-
-	private const COOKIE_NAME     = 'vplens_session';
-	private const COOKIE_LIFETIME = MONTH_IN_SECONDS;
-
 	private SearchRepository $repository;
+	private TrackingPolicy $policy;
 
 	/**
 	 * Constructor.
 	 *
 	 * @param SearchRepository $repository Search repository instance.
+	 * @param TrackingPolicy   $policy     Tracking policy.
 	 */
-	public function __construct( SearchRepository $repository ) {
+	public function __construct( SearchRepository $repository, TrackingPolicy $policy ) {
 		$this->repository = $repository;
+		$this->policy     = $policy;
 	}
 
 	/**
@@ -37,18 +37,20 @@ final class Tracker {
 	 * @return void
 	 */
 	public function register_hooks(): void {
-		add_action( 'init', array( $this, 'maybe_issue_session_cookie' ) );
 		add_action( 'wp', array( $this, 'track_search' ) );
 		add_action( 'wp_enqueue_scripts', array( $this, 'enqueue_frontend_scripts' ) );
 	}
 
 	/**
-	 * Enqueue frontend script to capture search context page data.
+	 * Enqueue the shared front-end script.
+	 *
+	 * It adds the page context and the search intent ID to search forms, and
+	 * provides the request helpers the live search scripts use.
 	 *
 	 * @return void
 	 */
 	public function enqueue_frontend_scripts(): void {
-		wp_enqueue_script(
+		wp_register_script(
 			'vplens-frontend',
 			VPLENS_URL . 'assets/js/frontend.js',
 			array(),
@@ -60,109 +62,90 @@ final class Tracker {
 			'vplens-frontend',
 			'vplens_data',
 			array(
-				'page_title' => \VPLens\Helpers\PageHelper::get_current_page_title(),
-				'page_url'   => \VPLens\Helpers\PageHelper::get_current_page_url(),
-				'page_type'  => \VPLens\Helpers\PageHelper::get_current_page_type(),
-			)
-		);
-	}
-
-	/**
-	 * Issue an anonymous session cookie if one does not exist.
-	 *
-	 * @return void
-	 */
-	public function maybe_issue_session_cookie(): void {
-		if ( is_admin() || wp_doing_ajax() || wp_is_json_request() ) {
-			return;
-		}
-
-		if ( ! empty( $_COOKIE[ self::COOKIE_NAME ] ) || ! empty( $_COOKIE['search_analytics_insights_session'] ) ) { // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-			return;
-		}
-
-		$session_id = $this->generate_session_id();
-
-		if ( headers_sent() ) {
-			return;
-		}
-
-		setcookie(
-			self::COOKIE_NAME,
-			$session_id,
-			array(
-				'expires'  => time() + self::COOKIE_LIFETIME,
-				'path'     => COOKIEPATH ? COOKIEPATH : '/',
-				'domain'   => COOKIE_DOMAIN,
-				'secure'   => is_ssl(),
-				'httponly' => true,
-				'samesite' => 'Lax',
+				'page_title'   => PageHelper::get_current_page_title(),
+				'page_url'     => PageHelper::get_current_page_url(),
+				'page_type'    => PageHelper::get_current_page_type(),
+				'ajax_url'     => admin_url( 'admin-ajax.php' ),
+				'nonce_action' => Constants::AJAX_ACTION_NONCE,
+				'qid_param'    => Constants::QUERY_ID_PARAM,
+				'tracking'     => Constants::TRACKING_MODE_OFF !== $this->policy->get_mode(),
 			)
 		);
 
-		$_COOKIE[ self::COOKIE_NAME ] = $session_id; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		wp_enqueue_script( 'vplens-frontend' );
 	}
 
 	/**
 	 * Track the current WordPress search request.
 	 *
+	 * Only the first results page is recorded; moving to page 2 is the same
+	 * search. A search submitted from a live search form carries the intent
+	 * ID, so it updates the row the live search started instead of adding one.
+	 * A search opened from a Popular or Trending link is stored with a list
+	 * source, so it is reported but not counted toward the lists.
+	 *
 	 * @return void
 	 */
 	public function track_search(): void {
-		if ( is_admin() || ! is_search() || is_feed() ) {
+		if ( is_admin() || ! is_search() || is_feed() || is_paged() ) {
 			return;
 		}
 
 		$search_term = get_search_query( false );
 
-		if ( '' === trim( $search_term ) ) {
+		if ( '' === trim( $search_term ) || ! $this->policy->should_track( $search_term ) ) {
 			return;
 		}
 
-		$raw_title  = isset( $_GET['vplens_page_title'] ) ? sanitize_text_field( wp_unslash( (string) $_GET['vplens_page_title'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-		$page_url   = isset( $_GET['vplens_page_url'] ) ? esc_url_raw( wp_unslash( (string) $_GET['vplens_page_url'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-		$page_title = \VPLens\Helpers\PageHelper::resolve_page_title( $page_url, $raw_title );
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Read-only analytics context on a public search page.
+		$raw_title  = isset( $_GET['vplens_page_title'] ) ? sanitize_text_field( wp_unslash( (string) $_GET['vplens_page_title'] ) ) : '';
+		$page_url   = isset( $_GET['vplens_page_url'] ) ? esc_url_raw( wp_unslash( (string) $_GET['vplens_page_url'] ) ) : '';
+		$page_type  = isset( $_GET['vplens_page_type'] ) ? sanitize_text_field( wp_unslash( (string) $_GET['vplens_page_type'] ) ) : '';
+		$referrer   = isset( $_GET['vplens_referrer'] ) ? esc_url_raw( wp_unslash( (string) $_GET['vplens_referrer'] ) ) : esc_url_raw( (string) wp_get_raw_referer() );
+		$query_id   = isset( $_GET[ Constants::QUERY_ID_PARAM ] ) ? sanitize_key( wp_unslash( (string) $_GET[ Constants::QUERY_ID_PARAM ] ) ) : '';
+		$list       = isset( $_GET[ Constants::LIST_PARAM ] ) ? sanitize_key( wp_unslash( (string) $_GET[ Constants::LIST_PARAM ] ) ) : '';
+		$page_title = PageHelper::resolve_page_title( $page_url, $raw_title );
+		// phpcs:enable WordPress.Security.NonceVerification.Recommended
 
-		$this->repository->insert(
+		// A search started from a Popular or Trending link is recorded under its
+		// own source, which the public lists do not count.
+		$list_sources = Constants::list_sources();
+
+		$this->repository->record_search(
 			array(
 				'search_term'  => sanitize_text_field( $search_term ),
-				'source'       => Constants::SOURCE_WORDPRESS_SEARCH,
+				'source'       => $list_sources[ $list ] ?? Constants::SOURCE_WORDPRESS_SEARCH,
 				'searched_at'  => current_time( 'mysql', true ),
 				'result_count' => isset( $GLOBALS['wp_query']->found_posts ) ? absint( $GLOBALS['wp_query']->found_posts ) : 0,
 				'user_id'      => get_current_user_id() ? absint( get_current_user_id() ) : null,
-				'session_id'   => $this->get_session_id(),
+				'session_id'   => $this->policy->get_or_create_session_id(),
 				'blog_id'      => get_current_blog_id(),
 				'page_title'   => sanitize_text_field( $page_title ),
 				'page_url'     => $page_url,
-				'referrer'     => isset( $_GET['vplens_referrer'] ) ? esc_url_raw( wp_unslash( (string) $_GET['vplens_referrer'] ) ) : ( isset( $_SERVER['HTTP_REFERER'] ) ? esc_url_raw( wp_unslash( (string) $_SERVER['HTTP_REFERER'] ) ) : '' ), // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-				'page_type'    => isset( $_GET['vplens_page_type'] ) ? sanitize_text_field( wp_unslash( (string) $_GET['vplens_page_type'] ) ) : '', // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+				'referrer'     => $referrer,
+				'page_type'    => $page_type,
+				// A shared or bookmarked results URL comes from another site or
+				// none; only a form submitted on this site continues an intent.
+				'query_id'     => Constants::is_valid_query_id( $query_id ) && self::is_same_site_referer() ? $query_id : null,
 			)
 		);
 	}
 
 	/**
-	 * Get the anonymous session id.
+	 * Check whether the request came from a page on this site.
 	 *
-	 * @return string|null
+	 * @return bool
 	 */
-	private function get_session_id(): ?string {
-		if ( ! empty( $_COOKIE[ self::COOKIE_NAME ] ) ) { // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-			return sanitize_text_field( wp_unslash( (string) $_COOKIE[ self::COOKIE_NAME ] ) );
+	private static function is_same_site_referer(): bool {
+		$referer = wp_get_raw_referer();
+
+		if ( ! $referer ) {
+			return false;
 		}
 
-		if ( ! empty( $_COOKIE['search_analytics_insights_session'] ) ) { // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-			return sanitize_text_field( wp_unslash( (string) $_COOKIE['search_analytics_insights_session'] ) );
-		}
+		$referer_host = wp_parse_url( $referer, PHP_URL_HOST );
+		$home_host    = wp_parse_url( home_url(), PHP_URL_HOST );
 
-		return null;
-	}
-
-	/**
-	 * Generate a new anonymous session id.
-	 *
-	 * @return string
-	 */
-	private function generate_session_id(): string {
-		return hash( 'sha256', wp_generate_uuid4() . wp_rand() . microtime( true ) );
+		return is_string( $referer_host ) && is_string( $home_host ) && strtolower( $referer_host ) === strtolower( $home_host );
 	}
 }

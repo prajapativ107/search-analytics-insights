@@ -49,7 +49,12 @@ With SearchLens you can:
 * **Search result count tracking** - Log the number of search results returned for each query.
 * **Track page details** - Log the page title, page URL, page type, and referrer for every search.
 * **Advanced analytics filters** - Filter search logs by search term, page title, page type, and date range.
-* **CSV export** - Export search data reports to CSV format for external analysis.
+* **Date range presets and chart** - Last 7, 30 or 90 days, all time or a custom range, with a searches-over-time chart and table view.
+* **Tracking modes** - Cookie-free (default), Standard with a 30-minute session cookie, or Off. Standard mode respects the WP Consent API.
+* **Exclusions** - Leave out bots, chosen user roles, link and email-like terms, and your own blocked terms.
+* **Moderated public lists** - Popular and Trending lists show only searches that found results, meet a minimum count and are not blocked, with an optional approved list.
+* **Privacy tools** - Personal data export and erasure, and suggested privacy policy text that follows your settings.
+* **CSV export** - Export search data reports to CSV format for external analysis, with UTC and site-time columns.
 * **Search widget** - Use the classic SearchLens widget to display search forms.
 * **Gutenberg Search Widget block** - Easily add a search block to pages and posts.
 * **Search shortcodes** - Insert search forms and lists using simple shortcodes.
@@ -137,8 +142,11 @@ Yes. You can export the search analytics logs to CSV under the **Tools** tab.
 ### Does SearchLens store IP addresses?
 No. To protect visitor privacy and maintain compliance with data privacy regulations (like GDPR), raw IP addresses are never recorded or stored.
 
-### Is it GDPR friendly?
-Yes. All search log records are kept entirely within your local WordPress database. No external services, trackers, or cookies are loaded.
+### Does SearchLens set cookies?
+Only in Standard mode, which sets `vplens_session` to link the searches of one visit. It expires 30 minutes after the visitor's last search. When a WP Consent API plugin is active, the cookie is set only after the visitor allows statistics. Cookie-free mode (the default for new sites) and Off set no cookies.
+
+### Does it help with GDPR requests?
+SearchLens keeps its data in your WordPress database and sends nothing to outside services. Searches and clicks by logged-in users are included in the WordPress personal data export and erasure tools, and they are deleted when the user account is deleted. Suggested privacy policy text is added to the Policy Guide. Compliance depends on your whole site, so review the settings with your privacy adviser.
 
 ---
 
@@ -148,8 +156,18 @@ Contributions are welcome! Please read our [CONTRIBUTING.md](CONTRIBUTING.md) fo
 
 ### Local Development Setup
 1. Clone the repository into your local WordPress plugin directory.
-2. Run `composer install` to setup local linting tools.
+2. Run `composer install` to set up the linting and test tools.
 3. Build frontend assets if modifying Gutenberg blocks.
+
+### Running the tests
+The PHPUnit suite uses the WordPress test library and a MySQL database that it may empty:
+
+```bash
+bash bin/install-wp-tests.sh wordpress_tests root root 127.0.0.1 latest
+composer test
+```
+
+Use a database created only for the tests. Set `WP_TESTS_DIR` if the test library is not in the system temp folder.
 
 ---
 
@@ -168,6 +186,15 @@ We take security seriously. Please read our [SECURITY.md](SECURITY.md) to unders
 ---
 
 ## Changelog
+
+### 1.2.0 (Unreleased)
+* **Reliable data**: one live search is one row, dates follow the site's time zone, clicks are cleaned up with their searches, and settings no longer reset other sections on save.
+* **Privacy controls**: Cookie-free, Standard and Off tracking modes, WP Consent API support, exclusions, personal data export and erasure, and settings-aware privacy policy text.
+* **Moderated public lists**: minimum count, blocklist and approved-list mode for Popular and Trending searches. Searches opened from the lists are not counted again.
+* **Reporting**: date range presets, a searches-over-time chart, no-results share and live search click-through rate.
+* **WooCommerce**: hidden and shop-only products are excluded from live search, and SKU, category and tag search work again after a settings save.
+* **Testing**: PHPUnit suite and a CI matrix for PHP 8.0–8.5 on WordPress 6.2 and latest.
+* **Before updating**: tracking, live search, WooCommerce and CSV export behave differently. See the upgrade notes in [CHANGELOG.md](CHANGELOG.md).
 
 ### 1.1.0 (August 27, 2026)
 * **Design Customizer**: Added a live-preview Design Customizer page allowing admin users to dynamically customize search input, search button, layouts (inline, full-width, compact), suggestions dropdown list, WooCommerce product results, hover styles, and sale/featured badges.
@@ -202,6 +229,7 @@ To contribute to SearchLens, please follow this simple development workflow:
    ```bash
    composer install
    composer run lint
+   composer test
    ```
 5. **Commit Changes**:
    Write a clear, descriptive commit message and commit your changes:

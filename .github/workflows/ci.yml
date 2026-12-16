@@ -13,13 +13,12 @@ permissions:
 
 jobs:
   lint:
-    name: Lint & Coding Standards (PHP ${{ matrix.php-version }})
+    name: Lint (PHP ${{ matrix.php-version }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        # Test against WordPress minimum supported and modern PHP environments
-        php-version: [ "8.0", "8.1", "8.2", "8.3" ]
+        php-version: [ "8.0", "8.1", "8.2", "8.3", "8.4", "8.5" ]
 
     steps:
       - name: Checkout Code
@@ -40,9 +39,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ steps.composer-cache.outputs.dir }}
-          key: ${{ runner.os }}-composer-${{ hashFiles('**/composer.json') }}
+          key: ${{ runner.os }}-php${{ matrix.php-version }}-composer-${{ hashFiles('**/composer.json') }}
           restore-keys: |
-            ${{ runner.os }}-composer-
+            ${{ runner.os }}-php${{ matrix.php-version }}-composer-
 
       - name: Validate composer.json
         run: composer validate --strict
@@ -54,15 +53,72 @@ jobs:
         run: |
           find . -name "*.php" ! -path "./vendor/*" ! -path "./node_modules/*" -print0 | xargs -0 -n 1 -P 4 php -l
 
+      # Coding standards do not depend on the PHP version: check them once.
       - name: Run WordPress Coding Standards (PHPCS)
+        if: matrix.php-version == '8.2'
         run: |
           # Run PHPCS, generate checkstyle report, and capture exit code
           vendor/bin/phpcs --report-checkstyle=./phpcs-report.xml || phpcs_status=$?
-          
+
           # Annotate PR diff using cs2pr
           if [ -f ./phpcs-report.xml ]; then
             cs2pr ./phpcs-report.xml
           fi
-          
+
           # Exit with original PHPCS status to fail the workflow on errors
           exit ${phpcs_status:-0}
+
+  phpunit:
+    name: PHPUnit (PHP ${{ matrix.php-version }}, WordPress ${{ matrix.wp-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php-version: [ "8.0", "8.1", "8.2", "8.3", "8.4", "8.5" ]
+        wp-version: [ "latest" ]
+        # The oldest supported WordPress runs on the PHP versions it supports.
+        include:
+          - php-version: "8.0"
+            wp-version: "6.2"
+          - php-version: "8.1"
+            wp-version: "6.2"
+          - php-version: "8.2"
+            wp-version: "6.2"
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php-version }}
+          extensions: mysqli
+          coverage: none
+
+      # The WordPress test suite is downloaded with Subversion, which the
+      # Ubuntu 24.04 runner image no longer includes.
+      - name: Install Subversion
+        run: sudo apt-get update && sudo apt-get install -y subversion
+
+      - name: Install Composer Dependencies
+        run: composer install --no-progress --prefer-dist
+
+      - name: Install WordPress Test Suite
+        run: bash bin/install-wp-tests.sh wordpress_tests root root 127.0.0.1 ${{ matrix.wp-version }}
+
+      - name: Run PHPUnit
+        run: vendor/bin/phpunit

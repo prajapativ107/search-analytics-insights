@@ -49,7 +49,7 @@ final class SearchForm {
 		$placeholder     = sanitize_text_field( (string) $attributes['placeholder'] );
 		$button_text     = sanitize_text_field( (string) $attributes['button_text'] );
 		$is_ajax_enabled = $this->settings->is_ajax_search_enabled();
-		$show_button     = null === $attributes['show_button'] ? $this->settings->get_show_button() : (bool) $attributes['show_button'];
+		$show_button     = \VPLens\Helpers\Attributes::to_bool( $attributes['show_button'], $this->settings->get_show_button() );
 		if ( $is_ajax_enabled ) {
 			$show_button = false;
 		}

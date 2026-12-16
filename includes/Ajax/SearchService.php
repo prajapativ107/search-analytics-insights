@@ -40,7 +40,7 @@ final class SearchService {
 	 */
 	public function search( string $search_term, int $limit = 10 ): array {
 		$search_term = sanitize_text_field( $search_term );
-		$limit       = max( 1, min( $this->settings->get_max_results(), absint( $limit ) ) );
+		$limit       = max( 1, min( \VPLens\Core\Constants::MAX_LIVE_RESULTS, absint( $limit ) ) );
 
 		$term_length = function_exists( 'mb_strlen' ) ? mb_strlen( $search_term ) : strlen( $search_term );
 

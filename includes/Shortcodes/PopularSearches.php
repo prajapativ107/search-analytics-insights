@@ -7,7 +7,7 @@
 
 namespace VPLens\Shortcodes;
 
-use VPLens\Analytics\Service\AnalyticsService;
+use VPLens\Analytics\Service\PublicTermsService;
 use VPLens\Core\Constants;
 
 defined( 'ABSPATH' ) || exit;
@@ -16,15 +16,15 @@ defined( 'ABSPATH' ) || exit;
  * Renders a list of the most searched terms.
  */
 final class PopularSearches {
-	private AnalyticsService $analytics_service;
+	private PublicTermsService $terms;
 
 	/**
 	 * Constructor.
 	 *
-	 * @param AnalyticsService $analytics_service Analytics service instance.
+	 * @param PublicTermsService $terms Moderated public terms.
 	 */
-	public function __construct( AnalyticsService $analytics_service ) {
-		$this->analytics_service = $analytics_service;
+	public function __construct( PublicTermsService $terms ) {
+		$this->terms = $terms;
 	}
 
 	/**
@@ -48,7 +48,7 @@ final class PopularSearches {
 		$limit      = max( 1, min( 50, absint( $attributes['limit'] ) ) );
 		$title      = sanitize_text_field( (string) $attributes['title'] );
 		$show_count = filter_var( $attributes['show_count'], FILTER_VALIDATE_BOOLEAN );
-		$searches   = $this->analytics_service->get_top_search_terms( array(), $limit );
+		$searches   = $this->terms->get_popular( $limit );
 
 		ob_start();
 		?>
@@ -63,9 +63,16 @@ final class PopularSearches {
 				<ul class="vplens-popular-searches-list">
 					<?php foreach ( $searches as $row ) : ?>
 						<?php
-						$term   = isset( $row['search_term'] ) ? (string) $row['search_term'] : '';
-						$count  = isset( $row['search_count'] ) ? absint( $row['search_count'] ) : 0;
-						$search = add_query_arg( 's', rawurlencode( $term ), home_url( '/' ) );
+						$term  = isset( $row['search_term'] ) ? (string) $row['search_term'] : '';
+						$count = isset( $row['search_count'] ) ? absint( $row['search_count'] ) : 0;
+						// The marker keeps this search from counting toward the list again.
+						$search = add_query_arg(
+							array(
+								's'                   => rawurlencode( $term ),
+								Constants::LIST_PARAM => 'popular',
+							),
+							home_url( '/' )
+						);
 						?>
 						<li class="vplens-popular-searches-item">
 							<a href="<?php echo esc_url( $search ); ?>"><?php echo esc_html( $term ); ?></a>

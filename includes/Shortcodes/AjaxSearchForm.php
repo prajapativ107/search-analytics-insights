@@ -9,7 +9,7 @@ namespace VPLens\Shortcodes;
 
 use VPLens\Admin\Settings;
 use VPLens\Core\Constants;
-use VPLens\Widgets\SearchWidget;
+use VPLens\Helpers\Attributes;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -39,24 +39,41 @@ final class AjaxSearchForm {
 		$attributes = shortcode_atts(
 			array(
 				'placeholder'          => $this->settings->get_placeholder(),
-				'button_text'          => $this->settings->get_button_text(),
-				'limit'                => $this->settings->get_maximum_results(),
+				'button_text'          => null,
+				'show_button'          => null,
+				'limit'                => null,
 				'show_featured_images' => null,
 			),
 			$attributes,
 			'searchlens_ajax_form'
 		);
 
-		$placeholder     = sanitize_text_field( (string) $attributes['placeholder'] );
-		$button_text     = sanitize_text_field( (string) $attributes['button_text'] );
-		$limit           = max( 1, absint( $attributes['limit'] ) );
-		$settings        = $this->settings->get_ajax_search_settings();
-		$show_images     = null === $attributes['show_featured_images']
-			? $this->settings->get_show_featured_images()
-			: (bool) $attributes['show_featured_images'];
-		$is_ajax_enabled = $this->settings->is_ajax_search_enabled();
+		$design      = $this->settings->get_design_settings();
+		$wc_settings = $this->settings->get_woocommerce_settings();
+		$settings    = $this->settings->get_ajax_search_settings();
+		$placeholder = sanitize_text_field( (string) $attributes['placeholder'] );
+		$show_images = Attributes::to_bool( $attributes['show_featured_images'], $this->settings->get_show_featured_images() );
+		$show_btn    = Attributes::to_bool( $attributes['show_button'], true );
+		// An explicit button_text wins; otherwise the Design screen's button text is used.
+		$btn_text = null !== $attributes['button_text'] && '' !== trim( (string) $attributes['button_text'] )
+			? sanitize_text_field( (string) $attributes['button_text'] )
+			: (string) $design['button']['text'];
+		// An explicit limit can be lower or higher than the global setting, up to the hard maximum.
+		$limit = null !== $attributes['limit'] && absint( $attributes['limit'] ) > 0
+			? min( Constants::MAX_LIVE_RESULTS, absint( $attributes['limit'] ) )
+			: 0;
 
-		wp_enqueue_style( 'dashicons' );
+		$layout_type     = $design['layout']['type'] ?? 'inline';
+		$show_input_icon = ! empty( $design['icon']['show'] );
+		$icon_pos        = $design['icon']['position'] ?? 'right';
+		$show_btn_icon   = $show_btn && ( ! empty( $design['button']['show_icon'] ) || 'compact' === $layout_type );
+		$instance_id     = wp_unique_id( 'vplens-ajax-search-' );
+		$input_id        = $instance_id . '-input';
+		$results_id      = $instance_id . '-results';
+
+		if ( $show_input_icon || $show_btn_icon ) {
+			wp_enqueue_style( 'dashicons' );
+		}
 
 		wp_enqueue_style(
 			'vplens-ajax-search',
@@ -79,8 +96,7 @@ final class AjaxSearchForm {
 			array(
 				'loading'   => __( 'Searching...', 'search-analytics-insights' ),
 				'empty'     => __( 'No results found.', 'search-analytics-insights' ),
-				'minimum'   => __( 'Type at least 2 characters to search.', 'search-analytics-insights' ),
-				'error'     => __( 'Unable to search right now.', 'search-analytics-insights' ),
+				'error'     => __( 'Search is temporarily unavailable.', 'search-analytics-insights' ),
 				'in_stock'  => __( 'In stock', 'search-analytics-insights' ),
 				'out_stock' => __( 'Out of stock', 'search-analytics-insights' ),
 				'sale'      => __( 'Sale', 'search-analytics-insights' ),
@@ -89,51 +105,16 @@ final class AjaxSearchForm {
 		);
 
 		ob_start();
-		$wc_settings     = $this->settings->get_woocommerce_settings();
-		$design          = $this->settings->get_design_settings();
-		$layout_type     = $design['layout']['type'] ?? 'inline';
-		$show_btn        = true;
-		$btn_text        = $design['button']['text'] ?? $button_text;
-		$show_input_icon = ! empty( $design['icon']['show'] );
-		$icon_pos        = $design['icon']['position'] ?? 'right';
-		$show_btn_icon   = ! empty( $design['button']['show_icon'] );
 
-		$wrapper_classes = 'vplens-ajax-search-wrapper vplens-layout-' . esc_attr( $layout_type );
+		$wrapper_classes = 'vplens-ajax-search-wrapper vplens-layout-' . $layout_type;
 		$fields_classes  = 'vplens-ajax-search-fields';
 		if ( $show_input_icon ) {
 			$fields_classes .= ' vplens-ajax-search-fields--has-icon';
+			$fields_classes .= ' vplens-ajax-search-fields--icon-' . ( 'left' === $icon_pos ? 'left' : 'right' );
 		}
 		if ( ! $show_btn ) {
 			$fields_classes .= ' vplens-ajax-search-fields--no-button';
 		}
-
-		$input_style = '';
-		$icon_style  = 'display: flex; align-items: center; justify-content: center; position: absolute; top: 50%; transform: translateY(-50%); pointer-events: none; z-index: 2;';
-		if ( $show_input_icon ) {
-			if ( 'left' === $icon_pos ) {
-				$icon_style  .= ' left: 16px; right: auto;';
-				$input_style .= ' padding-left: 44px !important; padding-right: var(--vplens-input-padding) !important;';
-			} else {
-				$icon_style  .= ' right: 16px; left: auto;';
-				$input_style .= ' padding-right: 44px !important; padding-left: var(--vplens-input-padding) !important;';
-			}
-		} else {
-			$icon_style .= ' display: none;';
-		}
-
-		$allowed_tags = array(
-			'svg'  => array(
-				'class'       => true,
-				'aria-hidden' => true,
-				'focusable'   => true,
-				'viewbox'     => true,
-				'xmlns'       => true,
-			),
-			'path' => array(
-				'd'    => true,
-				'fill' => true,
-			),
-		);
 		?>
 		<div
 			class="vplens-ajax-search"
@@ -143,13 +124,15 @@ final class AjaxSearchForm {
 			data-click-action="<?php echo esc_attr( Constants::AJAX_ACTION_CLICK ); ?>"
 			data-min-chars="<?php echo esc_attr( (string) $settings['minimum_characters'] ); ?>"
 			data-debounce="<?php echo esc_attr( (string) $this->settings->get_debounce_time() ); ?>"
-			data-limit="<?php echo esc_attr( (string) $limit ); ?>"
+			<?php if ( $limit > 0 ) : ?>
+				data-limit="<?php echo esc_attr( (string) $limit ); ?>"
+			<?php endif; ?>
 			data-show-featured-images="<?php echo esc_attr( $show_images ? '1' : '0' ); ?>"
 			data-show-post-type-label="<?php echo esc_attr( $this->settings->get_show_post_type_label() ? '1' : '0' ); ?>"
 			data-loading-text="<?php echo esc_attr__( 'Searching...', 'search-analytics-insights' ); ?>"
 			data-empty-text="<?php echo esc_attr( $this->settings->get_no_results_message() ); ?>"
 			data-min-chars-text="<?php echo esc_attr( sprintf( /* translators: %d: minimum characters count */ __( 'Type at least %d characters to search.', 'search-analytics-insights' ), (int) $settings['minimum_characters'] ) ); ?>"
-			data-error-text="<?php echo esc_attr__( 'Unable to search right now.', 'search-analytics-insights' ); ?>"
+			data-error-text="<?php echo esc_attr__( 'Search is temporarily unavailable.', 'search-analytics-insights' ); ?>"
 			data-wc-enabled="<?php echo esc_attr( class_exists( 'WooCommerce' ) && ! empty( $wc_settings['enabled'] ) ? '1' : '0' ); ?>"
 			data-wc-show-price="<?php echo esc_attr( ! empty( $wc_settings['show_price'] ) ? '1' : '0' ); ?>"
 			data-wc-show-stock="<?php echo esc_attr( ! empty( $wc_settings['show_stock'] ) ? '1' : '0' ); ?>"
@@ -159,19 +142,20 @@ final class AjaxSearchForm {
 			data-wc-show-view-all="<?php echo esc_attr( ! empty( $wc_settings['show_view_all'] ) ? '1' : '0' ); ?>"
 			data-wc-view-all-label="<?php echo esc_attr( $design['view_all']['text'] ?? 'See all results' ); ?>"
 			data-wc-show-loader="<?php echo esc_attr( ! empty( $wc_settings['show_loader'] ) ? '1' : '0' ); ?>"
-			data-wc-focus-overlay="<?php echo esc_attr( ! empty( $wc_settings['focus_overlay'] ) ? '1' : '0' ); ?>"
 		>
 			<form class="vplens-ajax-search-form" role="search" method="get" action="<?php echo esc_url( home_url( '/' ) ); ?>" novalidate>
-				<label class="screen-reader-text" for="vplens-ajax-search-input">
+				<label class="screen-reader-text" for="<?php echo esc_attr( $input_id ); ?>">
 					<?php esc_html_e( 'Search for:', 'search-analytics-insights' ); ?>
 				</label>
 				<div class="<?php echo esc_attr( $wrapper_classes ); ?>">
 					<div class="<?php echo esc_attr( $fields_classes ); ?>">
-						<span class="vplens-input-icon vplens-preview-search-icon" style="<?php echo esc_attr( $icon_style ); ?>">
-							<span class="dashicons dashicons-search" aria-hidden="true"></span>
-						</span>
+						<?php if ( $show_input_icon ) : ?>
+							<span class="vplens-input-icon vplens-preview-search-icon" aria-hidden="true">
+								<span class="dashicons dashicons-search"></span>
+							</span>
+						<?php endif; ?>
 						<input
-							id="vplens-ajax-search-input"
+							id="<?php echo esc_attr( $input_id ); ?>"
 							type="search"
 							class="vplens-ajax-search-input"
 							name="s"
@@ -179,8 +163,8 @@ final class AjaxSearchForm {
 							autocomplete="off"
 							aria-autocomplete="list"
 							aria-expanded="false"
-							aria-controls="vplens-ajax-search-results"
-							style="<?php echo esc_attr( $input_style ); ?>"
+							role="combobox"
+							aria-controls="<?php echo esc_attr( $results_id ); ?>"
 						/>
 					</div>
 					<?php if ( $show_btn ) : ?>
@@ -193,10 +177,12 @@ final class AjaxSearchForm {
 							$btn_classes .= ' vplens-btn-icon-only';
 						}
 						?>
-						<button type="submit" class="<?php echo esc_attr( $btn_classes ); ?>">
-							<span class="vplens-btn-icon">
-								<span class="dashicons dashicons-search" aria-hidden="true"></span>
-							</span>
+						<button type="submit" class="<?php echo esc_attr( $btn_classes ); ?>"<?php echo 'compact' === $layout_type ? ' aria-label="' . esc_attr( $btn_text ) . '"' : ''; ?>>
+							<?php if ( $show_btn_icon ) : ?>
+								<span class="vplens-btn-icon" aria-hidden="true">
+									<span class="dashicons dashicons-search"></span>
+								</span>
+							<?php endif; ?>
 							<span class="vplens-btn-text"><?php echo esc_html( $btn_text ); ?></span>
 						</button>
 					<?php endif; ?>
@@ -204,7 +190,7 @@ final class AjaxSearchForm {
 				<span class="vplens-ajax-search-status" style="display:none;" aria-live="polite" aria-atomic="true"></span>
 			</form>
 			<div class="vplens-ajax-search-results-wrap" style="display:none;">
-				<ul id="vplens-ajax-search-results" class="vplens-ajax-search-results" role="listbox"></ul>
+				<ul id="<?php echo esc_attr( $results_id ); ?>" class="vplens-ajax-search-results" role="listbox" aria-label="<?php esc_attr_e( 'Search suggestions', 'search-analytics-insights' ); ?>"></ul>
 			</div>
 		</div>
 		<?php

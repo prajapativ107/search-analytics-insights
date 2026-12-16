@@ -12,7 +12,7 @@ use VPLens\Core\Constants;
 defined( 'ABSPATH' ) || exit;
 
 /**
- * Handles AJAX search requests.
+ * Handles live search, click tracking and nonce refresh requests.
  */
 final class SearchController {
 	private SearchService $search_service;
@@ -39,6 +39,8 @@ final class SearchController {
 		add_action( 'wp_ajax_nopriv_' . Constants::AJAX_ACTION_SEARCH, array( $this, 'handle_search' ) );
 		add_action( 'wp_ajax_' . Constants::AJAX_ACTION_CLICK, array( $this, 'handle_click_tracking' ) );
 		add_action( 'wp_ajax_nopriv_' . Constants::AJAX_ACTION_CLICK, array( $this, 'handle_click_tracking' ) );
+		add_action( 'wp_ajax_' . Constants::AJAX_ACTION_NONCE, array( $this, 'handle_refresh_nonce' ) );
+		add_action( 'wp_ajax_nopriv_' . Constants::AJAX_ACTION_NONCE, array( $this, 'handle_refresh_nonce' ) );
 	}
 
 	/**
@@ -47,24 +49,36 @@ final class SearchController {
 	 * @return void
 	 */
 	public function handle_search(): void {
-		check_ajax_referer( Constants::NONCE_ACTION, 'nonce' );
+		$this->verify_nonce();
 
 		if ( ! $this->search_service->is_enabled() ) {
 			wp_send_json_error(
 				array(
+					'code'    => 'disabled',
 					'message' => __( 'AJAX search is disabled.', 'search-analytics-insights' ),
 				),
 				403
 			);
 		}
 
-		$search_term        = isset( $_POST['term'] ) ? sanitize_text_field( wp_unslash( (string) $_POST['term'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing
-		$term_length        = function_exists( 'mb_strlen' ) ? mb_strlen( $search_term ) : strlen( $search_term );
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- Verified in verify_nonce().
+		$search_term = isset( $_POST['term'] ) ? sanitize_text_field( wp_unslash( (string) $_POST['term'] ) ) : '';
+		$limit       = isset( $_POST['limit'] ) ? absint( $_POST['limit'] ) : 0;
+		$query_id    = isset( $_POST['qid'] ) ? sanitize_key( wp_unslash( (string) $_POST['qid'] ) ) : '';
+		$page_data   = array(
+			'page_title' => isset( $_POST['page_title'] ) ? sanitize_text_field( wp_unslash( (string) $_POST['page_title'] ) ) : '',
+			'page_url'   => isset( $_POST['page_url'] ) ? esc_url_raw( wp_unslash( (string) $_POST['page_url'] ) ) : '',
+			'referrer'   => isset( $_POST['referrer'] ) ? esc_url_raw( wp_unslash( (string) $_POST['referrer'] ) ) : '',
+			'page_type'  => isset( $_POST['page_type'] ) ? sanitize_text_field( wp_unslash( (string) $_POST['page_type'] ) ) : '',
+		);
+		// phpcs:enable WordPress.Security.NonceVerification.Missing
+
 		$minimum_characters = $this->search_service->get_minimum_characters();
 
-		if ( $term_length < $minimum_characters ) {
+		if ( mb_strlen( $search_term ) < $minimum_characters ) {
 			wp_send_json_error(
 				array(
+					'code'    => 'too_short',
 					'message' => sprintf(
 						/* translators: %d: minimum character count */
 						__( 'Please enter at least %d characters.', 'search-analytics-insights' ),
@@ -75,131 +89,92 @@ final class SearchController {
 			);
 		}
 
-		$page_title = isset( $_POST['page_title'] ) ? sanitize_text_field( wp_unslash( (string) $_POST['page_title'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing
-		$page_url   = isset( $_POST['page_url'] ) ? esc_url_raw( wp_unslash( (string) $_POST['page_url'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing
-		$referrer   = isset( $_POST['referrer'] ) ? esc_url_raw( wp_unslash( (string) $_POST['referrer'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing
-		$page_type  = isset( $_POST['page_type'] ) ? sanitize_text_field( wp_unslash( (string) $_POST['page_type'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing
-
-		$results   = $this->search_service->search( $search_term, $this->search_service->get_max_results() );
+		// The form's "limit" attribute can ask for fewer or more results than
+		// the global setting, up to the hard maximum.
+		$limit     = $limit > 0 ? min( Constants::MAX_LIVE_RESULTS, $limit ) : $this->search_service->get_max_results();
+		$results   = $this->search_service->search( $search_term, $limit );
 		$search_id = $this->search_tracker->record_search(
 			$search_term,
 			(int) $results['total'],
-			isset( $results['matched_post_types'] ) && is_array( $results['matched_post_types'] ) ? $results['matched_post_types'] : array(),
-			array(
-				'page_title' => $page_title,
-				'page_url'   => $page_url,
-				'referrer'   => $referrer,
-				'page_type'  => $page_type,
-			)
+			$results['matched_post_types'],
+			$page_data,
+			$query_id
 		);
+
+		$items = array();
+
+		foreach ( $results['items'] as $index => $item ) {
+			$item['position'] = $index + 1;
+
+			if ( $search_id ) {
+				$item['sig'] = SearchTracker::sign_click( (int) $search_id, (int) $item['id'] );
+			}
+
+			$items[] = $item;
+		}
 
 		wp_send_json_success(
 			array(
 				'search_id' => $search_id ? (int) $search_id : null,
-				'items'     => $results['items'],
+				'total'     => (int) $results['total'],
+				'items'     => $items,
 			)
 		);
 	}
 
 	/**
-	 * Handle AJAX click tracking request.
+	 * Handle the AJAX click tracking request.
 	 *
 	 * @return void
 	 */
 	public function handle_click_tracking(): void {
-		check_ajax_referer( Constants::NONCE_ACTION, 'nonce' );
+		$this->verify_nonce();
 
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- Verified in verify_nonce().
 		$search_id = isset( $_POST['search_id'] ) ? absint( $_POST['search_id'] ) : 0;
 		$post_id   = isset( $_POST['post_id'] ) ? absint( $_POST['post_id'] ) : 0;
+		$position  = isset( $_POST['position'] ) ? absint( $_POST['position'] ) : 0;
+		$signature = isset( $_POST['sig'] ) ? sanitize_key( wp_unslash( (string) $_POST['sig'] ) ) : '';
+		// phpcs:enable WordPress.Security.NonceVerification.Missing
 
 		if ( ! $search_id || ! $post_id ) {
 			wp_send_json_error(
 				array(
+					'code'    => 'missing_parameters',
 					'message' => __( 'Missing required parameters.', 'search-analytics-insights' ),
 				),
 				400
 			);
 		}
 
-		$repository = new \VPLens\Database\Repository\SearchRepository();
-
-		// 1. Verify search_id exists
-		if ( ! $repository->search_exists( $search_id ) ) {
+		// The signature proves this result was returned for this search, which
+		// also covers matches on SKU, category, tag or attribute.
+		if ( ! SearchTracker::verify_click( $search_id, $post_id, $signature ) || ! $this->search_tracker->search_exists( $search_id ) ) {
 			wp_send_json_error(
 				array(
+					'code'    => 'invalid_reference',
 					'message' => __( 'Invalid search event reference.', 'search-analytics-insights' ),
 				),
 				400
 			);
 		}
 
-		// 2. Verify post_id is valid and published
-		$post_status = get_post_status( $post_id );
-		if ( 'publish' !== $post_status ) {
+		if ( 'publish' !== get_post_status( $post_id ) ) {
 			wp_send_json_error(
 				array(
+					'code'    => 'invalid_target',
 					'message' => __( 'Invalid target content.', 'search-analytics-insights' ),
 				),
 				400
 			);
 		}
 
-		// 3. Verify product is a legitimate result for that search where practical
-		global $wpdb;
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-		$search_term = $wpdb->get_var(
-			$wpdb->prepare(
-				'SELECT search_term FROM %i WHERE id = %d',
-				Constants::table_name(),
-				$search_id
-			)
-		);
-
-		$legitimate = false;
-		if ( ! empty( $search_term ) ) {
-			$title   = get_the_title( $post_id );
-			$content = get_post_field( 'post_content', $post_id );
-			$excerpt = get_post_field( 'post_excerpt', $post_id );
-			$sku     = get_post_meta( $post_id, '_sku', true );
-
-			$search_words = preg_split( '/\s+/u', mb_strtolower( trim( $search_term ) ) );
-			$search_words = array_filter( $search_words );
-
-			foreach ( $search_words as $word ) {
-				if (
-					false !== mb_strpos( mb_strtolower( $title ), $word ) ||
-					false !== mb_strpos( mb_strtolower( $content ), $word ) ||
-					false !== mb_strpos( mb_strtolower( $excerpt ), $word ) ||
-					( ! empty( $sku ) && false !== mb_strpos( mb_strtolower( $sku ), $word ) )
-				) {
-					$legitimate = true;
-					break;
-				}
-			}
-		}
-
-		if ( ! $legitimate ) {
-			wp_send_json_error(
-				array(
-					'message' => __( 'Content is not a legitimate match for the search query.', 'search-analytics-insights' ),
-				),
-				400
-			);
-		}
-
-		$user_id    = get_current_user_id() ? absint( get_current_user_id() ) : null;
-		$session_id = null;
-		if ( ! empty( $_COOKIE['vplens_session'] ) ) {
-			$session_id = sanitize_text_field( wp_unslash( (string) $_COOKIE['vplens_session'] ) );
-		} elseif ( ! empty( $_COOKIE['search_analytics_insights_session'] ) ) {
-			$session_id = sanitize_text_field( wp_unslash( (string) $_COOKIE['search_analytics_insights_session'] ) );
-		}
-
-		$click_id = $repository->insert_click( $search_id, $post_id, $user_id, $session_id );
+		$click_id = $this->search_tracker->record_click( $search_id, $post_id, min( Constants::MAX_LIVE_RESULTS, $position ) );
 
 		if ( ! $click_id ) {
 			wp_send_json_error(
 				array(
+					'code'    => 'storage_failed',
 					'message' => __( 'Failed to log click event.', 'search-analytics-insights' ),
 				),
 				500
@@ -210,6 +185,43 @@ final class SearchController {
 			array(
 				'click_id' => $click_id,
 			)
+		);
+	}
+
+	/**
+	 * Return a fresh nonce for pages served from a cache after the nonce expired.
+	 *
+	 * The nonce only protects the public search and click endpoints, so it
+	 * grants nothing a visitor could not get by loading any page.
+	 *
+	 * @return void
+	 */
+	public function handle_refresh_nonce(): void {
+		nocache_headers();
+
+		wp_send_json_success(
+			array(
+				'nonce' => wp_create_nonce( Constants::NONCE_ACTION ),
+			)
+		);
+	}
+
+	/**
+	 * Verify the request nonce; reply with a JSON error the scripts can act on.
+	 *
+	 * @return void
+	 */
+	private function verify_nonce(): void {
+		if ( false !== check_ajax_referer( Constants::NONCE_ACTION, 'nonce', false ) ) {
+			return;
+		}
+
+		wp_send_json_error(
+			array(
+				'code'    => 'invalid_nonce',
+				'message' => __( 'Search is temporarily unavailable.', 'search-analytics-insights' ),
+			),
+			403
 		);
 	}
 }

@@ -7,7 +7,7 @@
 
 namespace VPLens\Shortcodes;
 
-use VPLens\Analytics\Service\AnalyticsService;
+use VPLens\Analytics\Service\PublicTermsService;
 use VPLens\Core\Constants;
 
 defined( 'ABSPATH' ) || exit;
@@ -16,15 +16,15 @@ defined( 'ABSPATH' ) || exit;
  * Renders trending searches from the last 7 days.
  */
 final class TrendingSearches {
-	private AnalyticsService $analytics_service;
+	private PublicTermsService $terms;
 
 	/**
 	 * Constructor.
 	 *
-	 * @param AnalyticsService $analytics_service Analytics service instance.
+	 * @param PublicTermsService $terms Moderated public terms.
 	 */
-	public function __construct( AnalyticsService $analytics_service ) {
-		$this->analytics_service = $analytics_service;
+	public function __construct( PublicTermsService $terms ) {
+		$this->terms = $terms;
 	}
 
 	/**
@@ -46,10 +46,7 @@ final class TrendingSearches {
 
 		$limit    = max( 1, min( 50, absint( $attributes['limit'] ) ) );
 		$title    = sanitize_text_field( (string) $attributes['title'] );
-		$filters  = array(
-			'date_from' => gmdate( 'Y-m-d', strtotime( '-7 days' ) ),
-		);
-		$searches = $this->analytics_service->get_top_search_terms( $filters, $limit );
+		$searches = $this->terms->get_trending( $limit );
 
 		ob_start();
 		?>
@@ -64,8 +61,15 @@ final class TrendingSearches {
 				<ul class="vplens-trending-searches-list">
 					<?php foreach ( $searches as $row ) : ?>
 						<?php
-						$term   = isset( $row['search_term'] ) ? (string) $row['search_term'] : '';
-						$search = add_query_arg( 's', rawurlencode( $term ), home_url( '/' ) );
+						$term = isset( $row['search_term'] ) ? (string) $row['search_term'] : '';
+						// The marker keeps this search from counting toward the list again.
+						$search = add_query_arg(
+							array(
+								's'                   => rawurlencode( $term ),
+								Constants::LIST_PARAM => 'trending',
+							),
+							home_url( '/' )
+						);
 						?>
 						<li class="vplens-trending-searches-item">
 							<a href="<?php echo esc_url( $search ); ?>"><?php echo esc_html( $term ); ?></a>
