@@ -7,6 +7,7 @@
 
 namespace VPLens\Core;
 
+use VPLens\API\FixesController;
 use VPLens\API\RestController;
 use VPLens\Ajax\SearchController;
 use VPLens\Ajax\SearchService as AjaxSearchService;
@@ -20,6 +21,9 @@ use VPLens\Analytics\Service\AnalyticsService;
 use VPLens\Analytics\Service\PublicTermsService;
 use VPLens\Database\Repository\SearchRepository;
 use VPLens\Database\Migrator;
+use VPLens\Fixes\FixRepository;
+use VPLens\Fixes\FixService;
+use VPLens\Fixes\FixSuggester;
 use VPLens\Helpers\Privacy;
 use VPLens\Tracking\Tracker;
 use VPLens\Tracking\TrackingPolicy;
@@ -101,6 +105,30 @@ final class Plugin {
 		);
 
 		$this->container->set(
+			FixRepository::class,
+			static function (): FixRepository {
+				return new FixRepository();
+			}
+		);
+
+		$this->container->set(
+			FixService::class,
+			function ( Container $container ): FixService {
+				return new FixService( $container->get( FixRepository::class ) );
+			}
+		);
+
+		$this->container->set(
+			FixesController::class,
+			function ( Container $container ): FixesController {
+				return new FixesController(
+					$container->get( FixRepository::class ),
+					new FixSuggester( $container->get( SearchRepository::class ), $container->get( Settings::class ), $container->get( FixRepository::class ) )
+				);
+			}
+		);
+
+		$this->container->set(
 			TrackingPolicy::class,
 			function ( Container $container ): TrackingPolicy {
 				return new TrackingPolicy( $container->get( Settings::class ) );
@@ -110,7 +138,7 @@ final class Plugin {
 		$this->container->set(
 			Tracker::class,
 			function ( Container $container ): Tracker {
-				return new Tracker( $container->get( SearchRepository::class ), $container->get( TrackingPolicy::class ) );
+				return new Tracker( $container->get( SearchRepository::class ), $container->get( TrackingPolicy::class ), $container->get( FixService::class ) );
 			}
 		);
 
@@ -133,7 +161,8 @@ final class Plugin {
 			function ( Container $container ): AjaxSearchService {
 				return new AjaxSearchService(
 					$container->get( SearchRepository::class ),
-					$container->get( Settings::class )
+					$container->get( Settings::class ),
+					$container->get( FixService::class )
 				);
 			}
 		);
@@ -148,7 +177,7 @@ final class Plugin {
 		$this->container->set(
 			Dashboard::class,
 			function ( Container $container ): Dashboard {
-				return new Dashboard( $container->get( AnalyticsService::class ) );
+				return new Dashboard( $container->get( AnalyticsService::class ), $container->get( FixRepository::class ) );
 			}
 		);
 
@@ -214,7 +243,7 @@ final class Plugin {
 		$this->container->set(
 			PublicTermsService::class,
 			function ( Container $container ): PublicTermsService {
-				return new PublicTermsService( $container->get( SearchRepository::class ), $container->get( Settings::class ) );
+				return new PublicTermsService( $container->get( SearchRepository::class ), $container->get( Settings::class ), $container->get( FixRepository::class ) );
 			}
 		);
 
@@ -261,7 +290,9 @@ final class Plugin {
 
 		$this->container->get( TrackingPolicy::class )->register_hooks();
 		$this->container->get( Tracker::class )->register_hooks();
+		$this->container->get( FixService::class )->register_hooks();
 		$this->container->get( RestController::class )->register_hooks();
+		$this->container->get( FixesController::class )->register_hooks();
 		$this->container->get( SearchController::class )->register_hooks();
 		$this->container->get( Privacy::class )->register_hooks();
 		$this->container->get( Registrar::class )->register_hooks();

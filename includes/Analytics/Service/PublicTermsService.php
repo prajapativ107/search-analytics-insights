@@ -10,6 +10,7 @@ namespace VPLens\Analytics\Service;
 use VPLens\Admin\Settings;
 use VPLens\Core\Constants;
 use VPLens\Database\Repository\SearchRepository;
+use VPLens\Fixes\FixRepository;
 use VPLens\Tracking\TermFilter;
 
 defined( 'ABSPATH' ) || exit;
@@ -21,7 +22,9 @@ defined( 'ABSPATH' ) || exit;
  * these lists do not, so a listed term cannot keep itself listed. Terms
  * searched fewer times than
  * the minimum, blocked terms and terms that look like web or email
- * addresses are left out. In approve-list mode only approved terms appear.
+ * addresses are left out. Terms with a saved fix are left out too: their
+ * recorded results can come from the fix, not from content. In
+ * approve-list mode only approved terms appear.
  * Results are cached for 15 minutes.
  */
 final class PublicTermsService {
@@ -39,16 +42,19 @@ final class PublicTermsService {
 
 	private SearchRepository $repository;
 	private Settings $settings;
+	private FixRepository $fixes;
 
 	/**
 	 * Constructor.
 	 *
 	 * @param SearchRepository $repository Search repository.
 	 * @param Settings         $settings   Settings service.
+	 * @param FixRepository    $fixes      Saved fixes.
 	 */
-	public function __construct( SearchRepository $repository, Settings $settings ) {
+	public function __construct( SearchRepository $repository, Settings $settings, FixRepository $fixes ) {
 		$this->repository = $repository;
 		$this->settings   = $settings;
+		$this->fixes      = $fixes;
 	}
 
 	/**
@@ -104,12 +110,13 @@ final class PublicTermsService {
 		}
 
 		$rows  = $this->repository->get_public_terms( $since_utc, (int) $lists['min_count'], self::CANDIDATES );
+		$fixed = array_flip( array_column( $this->fixes->all(), 'term' ) );
 		$terms = array();
 
 		foreach ( $rows as $row ) {
 			$term = trim( (string) $row['search_term'] );
 
-			if ( '' === $term || ! $this->is_publishable( $term, $lists, $analytics['blocked_terms'] ) ) {
+			if ( '' === $term || isset( $fixed[ FixRepository::key( $term ) ] ) || ! $this->is_publishable( $term, $lists, $analytics['blocked_terms'] ) ) {
 				continue;
 			}
 

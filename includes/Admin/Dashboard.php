@@ -9,6 +9,8 @@ namespace VPLens\Admin;
 
 use VPLens\Analytics\Service\AnalyticsService;
 use VPLens\Core\Constants;
+use VPLens\Fixes\FixRepository;
+use VPLens\Fixes\FixService;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -17,14 +19,17 @@ defined( 'ABSPATH' ) || exit;
  */
 final class Dashboard {
 	private AnalyticsService $analytics_service;
+	private FixRepository $fixes;
 
 	/**
 	 * Constructor.
 	 *
 	 * @param AnalyticsService $analytics_service Analytics service instance.
+	 * @param FixRepository    $fixes             Search fixes.
 	 */
-	public function __construct( AnalyticsService $analytics_service ) {
+	public function __construct( AnalyticsService $analytics_service, FixRepository $fixes ) {
 		$this->analytics_service = $analytics_service;
+		$this->fixes             = $fixes;
 	}
 
 	/**
@@ -81,8 +86,8 @@ final class Dashboard {
 
 				<div class="vplens-panel">
 					<h3><?php esc_html_e( 'Searches with no results', 'search-analytics-insights' ); ?></h3>
-					<p class="vplens-panel-intro"><?php esc_html_e( 'Visitors looked for these and found nothing. Add content, or use these words in existing titles and descriptions.', 'search-analytics-insights' ); ?></p>
-					<?php $this->render_term_table( $no_results, __( 'Every search in this period found at least one result.', 'search-analytics-insights' ) ); ?>
+					<p class="vplens-panel-intro"><?php esc_html_e( 'Visitors looked for these and found nothing. Use Fix to show them a matching product, page or search instead.', 'search-analytics-insights' ); ?></p>
+					<?php $this->render_term_table( $no_results, __( 'Every search in this period found at least one result.', 'search-analytics-insights' ), true ); ?>
 					<p class="vplens-panel-footer"><a href="<?php echo esc_url( add_query_arg( array_merge( $range->query_args(), array( 'no_results' => 1 ) ), $analytics_url ) ); ?>"><?php esc_html_e( 'View all searches with no results', 'search-analytics-insights' ); ?></a></p>
 				</div>
 			</div>
@@ -134,6 +139,7 @@ final class Dashboard {
 				</div>
 			</div>
 				<?php
+				$this->render_fix_dialog();
 			}
 		);
 	}
@@ -239,31 +245,182 @@ final class Dashboard {
 	 *
 	 * @param array<int, array<string, mixed>> $rows  Rows with search_term and search_count.
 	 * @param string                           $empty_message Message when there are no rows.
+	 * @param bool                             $with_fixes    Whether to add the Fix column.
 	 *
 	 * @return void
 	 */
-	private function render_term_table( array $rows, string $empty_message ): void {
+	private function render_term_table( array $rows, string $empty_message, bool $with_fixes = false ): void {
 		?>
 		<table class="widefat striped vplens-term-table">
 			<thead>
 				<tr>
 					<th scope="col"><?php esc_html_e( 'Term', 'search-analytics-insights' ); ?></th>
 					<th scope="col" class="num"><?php esc_html_e( 'Searches', 'search-analytics-insights' ); ?></th>
+					<?php if ( $with_fixes ) : ?>
+						<th scope="col"><?php esc_html_e( 'Fix', 'search-analytics-insights' ); ?></th>
+					<?php endif; ?>
 				</tr>
 			</thead>
 			<tbody>
 				<?php if ( empty( $rows ) ) : ?>
-					<tr><td colspan="2"><?php echo esc_html( $empty_message ); ?></td></tr>
+					<tr><td colspan="<?php echo $with_fixes ? 3 : 2; ?>"><?php echo esc_html( $empty_message ); ?></td></tr>
 				<?php else : ?>
 					<?php foreach ( $rows as $row ) : ?>
 						<tr>
 							<td><strong><?php echo esc_html( (string) $row['search_term'] ); ?></strong></td>
 							<td class="num"><?php echo esc_html( number_format_i18n( (int) $row['search_count'] ) ); ?></td>
+							<?php if ( $with_fixes ) : ?>
+								<td><?php $this->render_fix_cell( (string) $row['search_term'] ); ?></td>
+							<?php endif; ?>
 						</tr>
 					<?php endforeach; ?>
 				<?php endif; ?>
 			</tbody>
 		</table>
+		<?php
+	}
+
+	/**
+	 * Render the current fix of a term and the button that opens the fix dialog.
+	 *
+	 * @param string $term Search term.
+	 *
+	 * @return void
+	 */
+	private function render_fix_cell( string $term ): void {
+		$fix     = $this->fixes->get( $term );
+		$details = null === $fix ? null : FixService::describe( $fix );
+		$label   = null === $fix ? __( 'Fix', 'search-analytics-insights' ) : __( 'Edit', 'search-analytics-insights' );
+		?>
+		<div class="vplens-fix-cell">
+			<?php
+			if ( null !== $fix ) {
+				$this->render_fix_target( $details );
+			}
+			?>
+			<button type="button" class="button button-small vplens-open-fix"
+				data-term="<?php echo esc_attr( $term ); ?>"
+				data-fix="<?php echo esc_attr( null === $fix ? '' : (string) wp_json_encode( null === $details ? $fix : $details ) ); ?>"
+				<?php /* translators: 1: Fix or Edit, 2: search term. */ ?>
+				aria-label="<?php echo esc_attr( sprintf( __( '%1$s: %2$s', 'search-analytics-insights' ), $label, $term ) ); ?>">
+				<?php echo esc_html( $label ); ?>
+			</button>
+		</div>
+		<?php
+	}
+
+	/**
+	 * Render where a fix sends visitors.
+	 *
+	 * @param array<string, mixed>|null $details Fix details; null when the target is gone.
+	 *
+	 * @return void
+	 */
+	private function render_fix_target( ?array $details ): void {
+		if ( null === $details ) {
+			?>
+			<span class="badge badge-danger"><?php esc_html_e( 'Page no longer available', 'search-analytics-insights' ); ?></span>
+			<?php
+			return;
+		}
+		?>
+		<span class="vplens-fix-target">
+			<span class="vplens-fix-kind"><?php echo esc_html( $details['kind'] ); ?></span>
+			<a href="<?php echo esc_url( $details['url'] ); ?>"><?php echo esc_html( $details['label'] ); ?></a>
+		</span>
+		<?php
+	}
+
+	/**
+	 * Render the page that lists every fix.
+	 *
+	 * @return void
+	 */
+	public function render_fixes_page(): void {
+		$fixes = $this->fixes->all();
+
+		$this->render_tabbed_page(
+			'fixes',
+			function () use ( $fixes ) {
+				?>
+			<div class="vplens-panel">
+				<h2><?php esc_html_e( 'Search Fixes', 'search-analytics-insights' ); ?></h2>
+				<p class="vplens-panel-intro"><?php esc_html_e( 'A fix shows visitors something useful when their search finds nothing. If matching content is published later, they see the real results again.', 'search-analytics-insights' ); ?></p>
+				<table class="widefat striped">
+					<thead>
+						<tr>
+							<th scope="col"><?php esc_html_e( 'When visitors search for', 'search-analytics-insights' ); ?></th>
+							<th scope="col"><?php esc_html_e( 'Show them', 'search-analytics-insights' ); ?></th>
+						</tr>
+					</thead>
+					<tbody>
+						<?php if ( empty( $fixes ) ) : ?>
+							<tr><td colspan="2"><?php esc_html_e( 'No fixes yet. Choose Fix next to a search with no results, or add one here.', 'search-analytics-insights' ); ?></td></tr>
+						<?php else : ?>
+							<?php foreach ( $fixes as $fix ) : ?>
+								<tr>
+									<td><strong><?php echo esc_html( $fix['term'] ); ?></strong></td>
+									<td><?php $this->render_fix_cell( $fix['term'] ); ?></td>
+								</tr>
+							<?php endforeach; ?>
+						<?php endif; ?>
+					</tbody>
+				</table>
+				<p class="vplens-panel-footer"><button type="button" class="button button-primary vplens-open-fix" data-term="" data-fix=""><?php esc_html_e( 'Add a fix', 'search-analytics-insights' ); ?></button></p>
+			</div>
+				<?php
+				$this->render_fix_dialog();
+			}
+		);
+	}
+
+	/**
+	 * Render the dialog used to add, edit and remove a fix.
+	 *
+	 * @return void
+	 */
+	private function render_fix_dialog(): void {
+		?>
+		<dialog id="vplens-fix-dialog" class="vplens-fix-dialog" aria-labelledby="vplens-fix-title">
+			<form method="dialog" novalidate>
+				<h2 id="vplens-fix-title"></h2>
+
+				<p class="vplens-fix-term-row" hidden>
+					<label for="vplens-fix-term"><?php esc_html_e( 'When visitors search for', 'search-analytics-insights' ); ?></label>
+					<input type="text" id="vplens-fix-term" class="widefat" maxlength="100" autocomplete="off" />
+				</p>
+
+				<fieldset class="vplens-fix-modes">
+					<legend><?php esc_html_e( 'Show them', 'search-analytics-insights' ); ?></legend>
+					<label><input type="radio" name="vplens_fix_mode" value="target" checked /> <?php esc_html_e( 'A product, page or category', 'search-analytics-insights' ); ?></label>
+					<label><input type="radio" name="vplens_fix_mode" value="search" /> <?php esc_html_e( 'Results for another search', 'search-analytics-insights' ); ?></label>
+				</fieldset>
+
+				<div data-vplens-fix-panel="target">
+					<label for="vplens-fix-find"><?php esc_html_e( 'Find a product, page or category', 'search-analytics-insights' ); ?></label>
+					<input type="search" id="vplens-fix-find" class="widefat" autocomplete="off" />
+					<div id="vplens-fix-targets" class="vplens-fix-targets" role="radiogroup" aria-label="<?php echo esc_attr__( 'Matches', 'search-analytics-insights' ); ?>"></div>
+					<p id="vplens-fix-targets-status" class="description" role="status"></p>
+				</div>
+
+				<div data-vplens-fix-panel="search" hidden>
+					<label for="vplens-fix-replacement"><?php esc_html_e( 'Search for this instead', 'search-analytics-insights' ); ?></label>
+					<input type="text" id="vplens-fix-replacement" class="widefat" maxlength="100" autocomplete="off" />
+					<div id="vplens-fix-searches" class="vplens-fix-searches" hidden>
+						<span class="description"><?php esc_html_e( 'Similar searches that find results:', 'search-analytics-insights' ); ?></span>
+						<span class="vplens-fix-search-list"></span>
+					</div>
+				</div>
+
+				<p id="vplens-fix-error" class="vplens-fix-error" role="alert" hidden></p>
+
+				<div class="vplens-fix-actions">
+					<button type="submit" class="button button-primary" value="save"><?php esc_html_e( 'Save fix', 'search-analytics-insights' ); ?></button>
+					<button type="button" class="button vplens-fix-cancel"><?php esc_html_e( 'Cancel', 'search-analytics-insights' ); ?></button>
+					<button type="button" class="button-link button-link-delete vplens-fix-remove" hidden><?php esc_html_e( 'Remove fix', 'search-analytics-insights' ); ?></button>
+				</div>
+			</form>
+		</dialog>
 		<?php
 	}
 
@@ -575,16 +732,18 @@ final class Dashboard {
 							<tr>
 								<th><?php esc_html_e( 'Search Term', 'search-analytics-insights' ); ?></th>
 								<th><?php esc_html_e( 'Searches', 'search-analytics-insights' ); ?></th>
+								<th><?php esc_html_e( 'Fix', 'search-analytics-insights' ); ?></th>
 							</tr>
 						</thead>
 						<tbody>
 							<?php if ( empty( $no_result_terms ) ) : ?>
-								<tr><td colspan="2"><?php esc_html_e( 'No searches with zero results have been recorded yet.', 'search-analytics-insights' ); ?></td></tr>
+								<tr><td colspan="3"><?php esc_html_e( 'No searches with zero results have been recorded yet.', 'search-analytics-insights' ); ?></td></tr>
 							<?php else : ?>
 								<?php foreach ( $no_result_terms as $row ) : ?>
 									<tr>
 										<td><?php echo esc_html( (string) $row['search_term'] ); ?></td>
 										<td><?php echo esc_html( (string) $row['search_count'] ); ?></td>
+										<td><?php $this->render_fix_cell( (string) $row['search_term'] ); ?></td>
 									</tr>
 								<?php endforeach; ?>
 							<?php endif; ?>
@@ -823,6 +982,7 @@ final class Dashboard {
 				</table>
 			</div>
 				<?php
+				$this->render_fix_dialog();
 			}
 		);
 	}
@@ -1053,6 +1213,9 @@ final class Dashboard {
 				</a>
 				<a href="<?php echo esc_url( admin_url( 'admin.php?page=vplens-analytics' ) ); ?>" class="nav-tab <?php echo 'analytics' === $active_tab ? 'nav-tab-active' : ''; ?>">
 					<span class="dashicons dashicons-chart-bar"></span> <?php esc_html_e( 'Analytics & Insights', 'search-analytics-insights' ); ?>
+				</a>
+				<a href="<?php echo esc_url( admin_url( 'admin.php?page=vplens-fixes' ) ); ?>" class="nav-tab <?php echo 'fixes' === $active_tab ? 'nav-tab-active' : ''; ?>">
+					<span class="dashicons dashicons-randomize"></span> <?php esc_html_e( 'Search Fixes', 'search-analytics-insights' ); ?>
 				</a>
 				<a href="<?php echo esc_url( admin_url( 'admin.php?page=vplens-settings' ) ); ?>" class="nav-tab <?php echo 'settings' === $active_tab ? 'nav-tab-active' : ''; ?>">
 					<span class="dashicons dashicons-admin-settings"></span> <?php esc_html_e( 'Search Settings', 'search-analytics-insights' ); ?>

@@ -55,6 +55,31 @@ final class Assets {
 
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
 		$page = isset( $_GET['page'] ) ? sanitize_key( $_GET['page'] ) : '';
+		if ( in_array( $page, array( 'vplens', 'vplens-analytics', 'vplens-fixes' ), true ) ) {
+			wp_enqueue_script(
+				'vplens-admin-fixes',
+				VPLENS_URL . 'assets/js/admin-fixes.js',
+				array( 'wp-api-fetch', 'wp-url' ),
+				Constants::VERSION,
+				true
+			);
+
+			wp_localize_script(
+				'vplens-admin-fixes',
+				'vplensFixesI18n',
+				array(
+					/* translators: %s: search term. */
+					'title'      => __( 'Fix “%s”', 'search-analytics-insights' ),
+					'title_new'  => __( 'Add a fix', 'search-analytics-insights' ),
+					'loading'    => __( 'Looking for matches…', 'search-analytics-insights' ),
+					'no_targets' => __( 'No matches yet. Type part of a product, page or category name.', 'search-analytics-insights' ),
+					'no_target'  => __( 'Choose a page, product or category from the list.', 'search-analytics-insights' ),
+					'saving'     => __( 'Saving…', 'search-analytics-insights' ),
+					'error'      => __( 'That did not work. Check your connection and try again.', 'search-analytics-insights' ),
+				)
+			);
+		}
+
 		if ( 'vplens-design' === $page ) {
 			wp_enqueue_style( 'wp-color-picker' );
 			wp_enqueue_script( 'wp-color-picker' );

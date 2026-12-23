@@ -13,7 +13,7 @@ defined( 'ABSPATH' ) || exit;
  * Central plugin constants and shared keys.
  */
 final class Constants {
-	public const VERSION                      = '1.2.0';
+	public const VERSION                      = '1.3.0';
 	public const DB_VERSION                   = '1.2.0';
 	public const TEXT_DOMAIN                  = 'search-analytics-insights';
 	public const OPTION_SCHEMA_VERSION        = 'vplens_schema_version';
@@ -25,6 +25,7 @@ final class Constants {
 	public const OPTION_SETTINGS              = 'vplens_settings';
 	public const OPTION_SEARCHABLE_POST_TYPES = 'vplens_post_types';
 	public const OPTION_AJAX_SEARCH_SETTINGS  = 'vplens_ajax_search_settings';
+	public const OPTION_FIXES                 = 'vplens_search_fixes';
 	public const TRANSIENT_MIGRATION_FAILED   = 'vplens_migration_failed';
 	public const NONCE_ACTION                 = 'vplens_action';
 	public const NONCE_NAME                   = 'vplens_nonce';
@@ -43,6 +44,7 @@ final class Constants {
 	public const COOKIE_NAME                  = 'vplens_session';
 	public const LEGACY_COOKIE_NAME           = 'search_analytics_insights_session';
 	public const QUERY_ID_PARAM               = 'vplens_qid';
+	public const FIXED_FROM_PARAM             = 'vplens_fixed_from';
 	public const TRACKING_MODE_OFF            = 'off';
 	public const TRACKING_MODE_COOKIE_FREE    = 'cookie_free';
 	public const TRACKING_MODE_STANDARD       = 'standard';

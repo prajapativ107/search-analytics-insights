@@ -43,6 +43,7 @@ With SearchLens you can:
 * **Total searches overview** - Track the total number of searches performed.
 * **Unique searches overview** - Monitor unique search terms and counts.
 * **No-result search tracking** - Identify search terms that returned zero results.
+* **Search Fixes** - When a search finds nothing, send visitors to a chosen product, page or category, or show the results of another search.
 * **Recent search activity** - Review a live feed of recent search queries.
 * **Top searched keywords** - Identify the most frequently searched terms.
 * **Trending searches** - Spot rising search terms and popularity trends.
@@ -187,7 +188,12 @@ We take security seriously. Please read our [SECURITY.md](SECURITY.md) to unders
 
 ## Changelog
 
-### 1.2.0 (Unreleased)
+### 1.3.0 (December 23, 2026)
+* **Search Fixes**: when a search finds nothing, send visitors to a chosen product, page or category, or show the results of another search. Use **Fix** next to a search with no results, or manage every fix on the new Search Fixes page.
+* **Suggestions**: matching content and categories, and similarly spelled searches that find content on their own.
+* **Reporting**: a search answered by a fix is recorded with the results the visitor gets. Popular and Trending lists leave out searches that have a fix.
+
+### 1.2.0 (December 16, 2026)
 * **Reliable data**: one live search is one row, dates follow the site's time zone, clicks are cleaned up with their searches, and settings no longer reset other sections on save.
 * **Privacy controls**: Cookie-free, Standard and Off tracking modes, WP Consent API support, exclusions, personal data export and erasure, and settings-aware privacy policy text.
 * **Moderated public lists**: minimum count, blocklist and approved-list mode for Popular and Trending searches. Searches opened from the lists are not counted again.
