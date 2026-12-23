@@ -9,6 +9,7 @@ use VPLens\Admin\Settings;
 use VPLens\Analytics\Service\PublicTermsService;
 use VPLens\Core\Constants;
 use VPLens\Database\Repository\SearchRepository;
+use VPLens\Fixes\FixRepository;
 
 /**
  * PublicTermsService tests.
@@ -20,7 +21,7 @@ class Test_Public_Terms extends VPLens_Test_Case {
 	 * @return PublicTermsService
 	 */
 	private function service(): PublicTermsService {
-		return new PublicTermsService( $this->repository, new Settings() );
+		return new PublicTermsService( $this->repository, new Settings(), new FixRepository() );
 	}
 
 	/**
@@ -116,6 +117,22 @@ class Test_Public_Terms extends VPLens_Test_Case {
 
 		$this->flush_lists();
 		$this->assertCount( 2, $this->service()->get_popular( 10 ) );
+	}
+
+	/**
+	 * A term with a saved fix is left out, as soon as the fix is saved.
+	 *
+	 * @return void
+	 */
+	public function test_terms_with_a_fix_are_left_out() {
+		$this->searched( 'shoes', 3 );
+		$this->searched( 'Blue Kurti', 2 );
+		$this->assertSame( array( 'shoes', 'Blue Kurti' ), wp_list_pluck( $this->service()->get_popular( 10 ), 'search_term' ) );
+
+		( new FixRepository() )->save( 'blue kurti', FixRepository::TYPE_SEARCH, 0, 'kurta' );
+
+		$this->assertSame( array( 'shoes' ), wp_list_pluck( $this->service()->get_popular( 10 ), 'search_term' ), 'saving a fix updates the cached list' );
+		$this->assertSame( array( 'shoes' ), wp_list_pluck( $this->service()->get_trending( 10 ), 'search_term' ) );
 	}
 
 	/**

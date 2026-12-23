@@ -74,6 +74,16 @@ final class Menu {
 			array( $this->dashboard, 'render_analytics_page' )
 		);
 
+		// Submenu: Search Fixes
+		add_submenu_page(
+			'vplens',
+			esc_html__( 'Search Fixes', 'search-analytics-insights' ),
+			esc_html__( 'Search Fixes', 'search-analytics-insights' ),
+			Constants::CAPABILITY,
+			'vplens-fixes',
+			array( $this->dashboard, 'render_fixes_page' )
+		);
+
 		// Submenu: Search Settings
 		add_submenu_page(
 			'vplens',

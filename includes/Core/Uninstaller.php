@@ -43,6 +43,7 @@ final class Uninstaller {
 			Constants::OPTION_SETTINGS,
 			Constants::OPTION_SEARCHABLE_POST_TYPES,
 			Constants::OPTION_AJAX_SEARCH_SETTINGS,
+			Constants::OPTION_FIXES,
 			// Settings of the classic widget's instances, saved by WordPress.
 			'widget_' . Constants::WIDGET_ID_BASE,
 		);

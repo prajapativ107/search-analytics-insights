@@ -151,7 +151,7 @@
 		);
 	}
 
-	function renderResults(wrapper, items, searchId) {
+	function renderResults(wrapper, items, searchId, notice) {
 		const elements = getSearchElements(wrapper);
 		const showFeaturedImages = '1' === wrapper.getAttribute('data-show-featured-images');
 		const showPostTypeLabel = '1' === wrapper.getAttribute('data-show-post-type-label');
@@ -222,7 +222,7 @@
 		);
 
 		setResultsVisibility(wrapper, true);
-		setStatus(wrapper, '', false);
+		setStatus(wrapper, notice || '', false);
 	}
 
 	function cancelPending(wrapper) {
@@ -276,7 +276,7 @@
 					return;
 				}
 
-				renderResults(wrapper, Array.isArray(response.data.items) ? response.data.items : [], response.data.search_id || null);
+				renderResults(wrapper, Array.isArray(response.data.items) ? response.data.items : [], response.data.search_id || null, response.data.notice || '');
 			})
 			.catch(function () {
 				if (seq !== state.seq || controller.signal.aborted) {

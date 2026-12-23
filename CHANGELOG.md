@@ -6,7 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
-## [1.2.0] - Unreleased
+## [1.3.0] - 2026-12-23
+
+### Added
+- Search Fixes: choose what visitors see when a search finds nothing, either a product, page or category, or the results of another search. Open it with Fix next to a search with no results, or from the new Search Fixes page.
+- Suggestions in the Fix dialog: matching content and categories, and similarly spelled searches that find results.
+- REST routes `vplens/v1/fixes` (POST, DELETE) and `vplens/v1/fixes/suggestions` (GET), for administrators only.
+
+### Notes
+- A fix applies only while a search finds nothing. Real results always win.
+- A search answered by a fix is recorded with the number of results the visitor gets (1 for a single page or category), so it no longer counts as a search with no results. Searches recorded before the fix are not changed.
+- Fixes are stored in the `vplens_search_fixes` option (up to 500) and removed on uninstall. "Clear Search Logs" and "Reset Plugin Settings" keep them.
+- Popular and Trending lists leave out searches that have a fix, because their recorded results can come from the fix instead of your content.
+
+## [1.2.0] - 2026-12-16
 
 ### Upgrade notes
 - "Track guests" and "Track logged-in users" now take effect. In 1.1.0 they were saved but never read, so logged-in users' searches were recorded even with the setting off. Stored choices are kept; a one-time admin notice explains the change.

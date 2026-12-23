@@ -1,98 +1,82 @@
 === SearchLens – Search Analytics & Insights ===
 Contributors: vivek34
-Tags: search, ajax search, woocommerce search, search Product, search insights
+Tags: search analytics, woocommerce search, ajax search, live search, search
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 8.0
-Stable tag: 1.2.0
+Stable tag: 1.3.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Search analytics, live AJAX search, blocks, widgets and CSV export for WordPress. Privacy-friendly: all data stays in your own database.
+See what visitors search for and can't find, then fix it. Search analytics and live search for WordPress and WooCommerce.
 
 == Description ==
 
-SearchLens – Search Analytics & Insights helps you understand exactly what your visitors are searching for on your WordPress website.
+SearchLens records what people type into your site's search box, shows which searches find nothing, and lets you fix those searches from the same screen.
 
-Monitor search activity, discover popular search terms, identify searches with no results, and improve your website's content using actionable analytics.
+If visitors search for "blue kurti" but your products are called "kurta", they see an empty page. SearchLens shows you that search, suggests matching products, and sends the next visitor to the one you choose.
 
-Unlike third-party analytics services, SearchLens stores all search data locally inside your WordPress database, making it lightweight, privacy-friendly, and easy to use.
+= How it works =
 
-Whether you use the default WordPress search or AJAX-powered search, SearchLens records every search and presents meaningful insights through a clean analytics dashboard.
+1. SearchLens records searches made with your theme's search form or its own live search.
+2. The dashboard lists the searches that found nothing, with how often each was made.
+3. Choose **Fix** next to a search and pick what visitors should see instead.
 
-= Why SearchLens? =
+= Fix searches with no results =
 
-Search analytics help you understand visitor intent and improve your website experience.
+* Send visitors to a product, page, post, category or tag.
+* Or show the results of another search, such as "saree" for "sari".
+* Get suggestions from your own content and from similar searches that find results.
+* Fixes work on the search results page and in SearchLens live search.
+* A fix is used only while the search finds nothing. When you publish matching content, visitors see the real results again.
+* See, edit and remove every fix on the Search Fixes page.
 
-With SearchLens you can:
+= Search analytics =
 
-* Discover what users are searching for.
-* Identify missing or unavailable content.
-* Find searches returning no results.
-* Improve navigation and search experience.
-* Optimize your content strategy.
-* Make data-driven decisions.
-* Keep all analytics inside WordPress.
-* No external analytics service required.
+* Top searches, searches with no results, and recent searches.
+* Number of results for each search, and the page it was made from.
+* Searches over time, for the last 7, 30 or 90 days, all time or your own dates.
+* Click-through rate and most clicked products for live search.
+* Filters by search term, page title, page type and date.
+* CSV export.
 
-= Key Features =
+= Live search for WordPress and WooCommerce =
 
-* Native WordPress search tracking.
-* AJAX search tracking.
-* Three tracking modes: Cookie-free (default), Standard (session cookie) or Off.
-* WP Consent API support in Standard mode.
-* Exclude bots, user roles, link and email-like terms, and your own blocked terms.
-* Powerful analytics dashboard.
-* Date range presets and a searches-over-time chart.
-* Total searches overview.
-* Unique searches overview.
-* No-result search tracking.
-* Recent search activity.
-* Top searched keywords.
-* Trending searches.
-* Moderated Popular and Trending lists: minimum search count, blocked terms and an optional approved list.
-* Search result count tracking.
-* Track page title.
-* Track page URL.
-* Track page type.
-* Track referrer.
-* Advanced analytics filters.
-* Filter by search term.
-* Filter by page title.
-* Filter by page type.
-* Filter by date range.
-* CSV export with UTC and site-time columns.
-* Personal data export and erasure through the WordPress privacy tools.
-* Suggested privacy policy text that follows your settings.
-* Search widget.
-* Gutenberg Search Widget block.
-* Search shortcodes.
-* Configurable searchable post types.
-* Configurable AJAX search settings.
-* Responsive admin interface.
-* Lightweight and fast.
-* Privacy-friendly.
-* Stores data locally.
-* No third-party services.
-* Built following WordPress Coding Standards.
+* Results appear while visitors type.
+* Search products by title, SKU, category, tag, attribute and description.
+* Show price, stock, SKU, and sale and featured badges.
+* Choose which post types are searched.
+* Match your theme with the Search Form Design screen and its live preview.
+* Add a form with a block, a widget or a shortcode.
 
-= Included Shortcodes =
+= Popular and trending searches =
 
-Display search forms and analytics anywhere using shortcodes.
+Show popular or trending searches on your site. You control the minimum number of searches, blocked terms and an optional approved list.
 
-Search Form
+= Privacy =
+
+* Search data stays in your own database. No outside service is used.
+* Raw IP addresses are never stored.
+* Cookie-free tracking is the default for new sites. Standard mode uses a session cookie and supports the WP Consent API. You can also turn tracking off.
+* Leave out bots, user roles, link and email-like terms, and your own blocked terms.
+* Searches are deleted automatically after the number of days you set.
+* Works with the WordPress tools for exporting and erasing personal data.
+
+= Shortcodes =
+
+Search form:
 
 `[searchlens_form placeholder="Search..." button_text="Search"]`
 
-AJAX Search Form
+Live search form:
 
 `[searchlens_ajax_form placeholder="Search..." limit="10"]`
 
-Popular Searches
+Popular searches:
 
 `[searchlens_popular limit="5" show_count="true"]`
 
-Trending Searches
+Trending searches:
 
 `[searchlens_trending limit="5" title="Trending Searches"]`
 
@@ -101,10 +85,27 @@ Trending Searches
 1. Upload the plugin files to the `/wp-content/plugins/` directory, or install the plugin directly through the WordPress Plugins screen.
 2. Activate the plugin through the **Plugins** screen in WordPress.
 3. Open **SearchLens** from the WordPress admin menu.
-4. Configure your preferred search settings.
-5. Add the search widget, Gutenberg block, or shortcode wherever required.
+4. Searches made with your theme's search form are recorded from now on. To test, search your site in a private window, because searches by logged-in users are not recorded by default.
+5. To use live search, add the SearchLens Search block, the widget or a shortcode.
+6. When a search finds nothing, choose **Fix** next to it on the dashboard.
 
 == Frequently Asked Questions ==
+
+= How do I fix a WooCommerce search with no results? =
+
+Open SearchLens, find the search under "Searches with no results" and choose **Fix**. Pick a product, page or category, or enter another search whose results should be shown. You can also add a fix for any term on the Search Fixes page.
+
+= Does a fix replace my real search results? =
+
+No. A fix is used only when the search finds nothing.
+
+= Does SearchLens replace my theme's search? =
+
+No. It records your theme's search and leaves its results as they are. A fix sends the visitor on only when that search finds nothing. SearchLens live search is a separate form that you add where you want it.
+
+= Why is a search I fixed still in the list? =
+
+The list includes searches made before the fix. New searches for that term are recorded with the results the visitor gets, so they are not added to the list.
 
 = Does SearchLens support AJAX search? =
 
@@ -172,12 +173,25 @@ Yes. SearchLens works with most modern WordPress themes.
 
 == Screenshots ==
 
-1. Search analytics dashboard overview.
-2. Advanced search filters and analytics.
-3. Search activity and top search terms.
-4. Search settings and AJAX configuration.
+1. Choose what visitors see when a search finds nothing.
+2. The dashboard, with searches that found nothing and their fixes.
+3. Every fix in one place.
+4. Live search showing the results of a similar search.
 
 == Changelog ==
+
+= 1.3.0 =
+
+Added
+
+* Search Fixes: when a search finds nothing, show visitors a product, page or category, or the results of another search.
+* Suggestions from your content and from similar searches that find results.
+* A Search Fixes page to add, edit and remove fixes.
+
+Changed
+
+* A search answered by a fix is recorded with the results the visitor gets, so it no longer counts as a search with no results. Earlier searches are not changed.
+* Popular and Trending lists leave out searches that have a fix.
 
 = 1.2.0 =
 
@@ -282,6 +296,10 @@ Fixed
 * WordPress Coding Standards compliant.
 
 == Upgrade Notice ==
+
+= 1.3.0 =
+
+New: fix searches that find nothing. Send visitors to a matching product, page or category, or show the results of another search. Nothing changes on your site until you add a fix.
 
 = 1.2.0 =
 

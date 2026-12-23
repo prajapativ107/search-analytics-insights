@@ -42,6 +42,7 @@ class Test_Uninstaller extends VPLens_Test_Case {
 		update_option( $widget_option, array( '_multiwidget' => 1 ) );
 		update_option( Constants::OPTION_SETTINGS, array( 'analytics' => array() ) );
 		update_option( Constants::OPTION_NOTICES, array( 'tracking_settings_applied' ) );
+		update_option( Constants::OPTION_FIXES, array() );
 		set_transient( 'vplens_terms_test', array( 'shoes' ), HOUR_IN_SECONDS );
 
 		$this->run_step( 'delete_options' );
@@ -50,6 +51,7 @@ class Test_Uninstaller extends VPLens_Test_Case {
 		$this->assertFalse( get_option( $widget_option ) );
 		$this->assertFalse( get_option( Constants::OPTION_SETTINGS ) );
 		$this->assertFalse( get_option( Constants::OPTION_NOTICES ) );
+		$this->assertFalse( get_option( Constants::OPTION_FIXES ) );
 
 		global $wpdb;
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery

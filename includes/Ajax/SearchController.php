@@ -106,7 +106,7 @@ final class SearchController {
 		foreach ( $results['items'] as $index => $item ) {
 			$item['position'] = $index + 1;
 
-			if ( $search_id ) {
+			if ( $search_id && $item['id'] > 0 ) {
 				$item['sig'] = SearchTracker::sign_click( (int) $search_id, (int) $item['id'] );
 			}
 
@@ -118,6 +118,7 @@ final class SearchController {
 				'search_id' => $search_id ? (int) $search_id : null,
 				'total'     => (int) $results['total'],
 				'items'     => $items,
+				'notice'    => $results['notice'],
 			)
 		);
 	}

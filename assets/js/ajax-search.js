@@ -395,7 +395,7 @@
 				}
 
 				renderResults(wrapper, items, state.searchId);
-				setStatus(wrapper, '', false);
+				setStatus(wrapper, response.data.notice || '', false);
 			})
 			.catch(function () {
 				if (seq !== state.seq || controller.signal.aborted) {

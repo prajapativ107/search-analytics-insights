@@ -9,6 +9,7 @@ namespace VPLens\Tracking;
 
 use VPLens\Core\Constants;
 use VPLens\Database\Repository\SearchRepository;
+use VPLens\Fixes\FixService;
 use VPLens\Helpers\PageHelper;
 
 defined( 'ABSPATH' ) || exit;
@@ -19,16 +20,19 @@ defined( 'ABSPATH' ) || exit;
 final class Tracker {
 	private SearchRepository $repository;
 	private TrackingPolicy $policy;
+	private FixService $fixes;
 
 	/**
 	 * Constructor.
 	 *
 	 * @param SearchRepository $repository Search repository instance.
 	 * @param TrackingPolicy   $policy     Tracking policy.
+	 * @param FixService       $fixes      Search fixes.
 	 */
-	public function __construct( SearchRepository $repository, TrackingPolicy $policy ) {
+	public function __construct( SearchRepository $repository, TrackingPolicy $policy, FixService $fixes ) {
 		$this->repository = $repository;
 		$this->policy     = $policy;
+		$this->fixes      = $fixes;
 	}
 
 	/**
@@ -82,12 +86,14 @@ final class Tracker {
 	 * search. A search submitted from a live search form carries the intent
 	 * ID, so it updates the row the live search started instead of adding one.
 	 * A search opened from a Popular or Trending link is stored with a list
-	 * source, so it is reported but not counted toward the lists.
+	 * source, so it is reported but not counted toward the lists. A search that
+	 * a fix answers is stored with what the visitor gets, not with 0 results,
+	 * and the page the fix opens is not recorded as another search.
 	 *
 	 * @return void
 	 */
 	public function track_search(): void {
-		if ( is_admin() || ! is_search() || is_feed() || is_paged() ) {
+		if ( is_admin() || ! is_search() || is_feed() || is_paged() || $this->fixes->is_replacement_page() ) {
 			return;
 		}
 
@@ -111,12 +117,15 @@ final class Tracker {
 		// own source, which the public lists do not count.
 		$list_sources = Constants::list_sources();
 
+		$result_count = isset( $GLOBALS['wp_query']->found_posts ) ? absint( $GLOBALS['wp_query']->found_posts ) : 0;
+		$fix          = 0 === $result_count ? $this->fixes->get_main_query_fix() : null;
+
 		$this->repository->record_search(
 			array(
 				'search_term'  => sanitize_text_field( $search_term ),
 				'source'       => $list_sources[ $list ] ?? Constants::SOURCE_WORDPRESS_SEARCH,
 				'searched_at'  => current_time( 'mysql', true ),
-				'result_count' => isset( $GLOBALS['wp_query']->found_posts ) ? absint( $GLOBALS['wp_query']->found_posts ) : 0,
+				'result_count' => null === $fix ? $result_count : $fix['count'],
 				'user_id'      => get_current_user_id() ? absint( get_current_user_id() ) : null,
 				'session_id'   => $this->policy->get_or_create_session_id(),
 				'blog_id'      => get_current_blog_id(),
